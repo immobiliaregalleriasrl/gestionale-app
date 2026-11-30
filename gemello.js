@@ -249,6 +249,7 @@
     scene.fog = new THREE.Fog(scene.background, 70, 190);
 
     const camera = new THREE.PerspectiveCamera(40, W / H, .1, 500);
+    if (window.__camOverride) CAM0.splice(0, 3, ...window.__camOverride);
     camera.position.set(CAM0[0], CAM0[1], CAM0[2]);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -293,9 +294,91 @@
     const CADD = window.GOS_CAD || {};
     const cad = isVeridia ? CADD.veridia : isGWP ? CADD.gwp : null;
     const cadPianiTutti = cad && cad.piani ? cad.piani.filter(p => p.area > 60) : [];
-    const cadPiani = cadPianiTutti.length ? cadPianiTutti : null;
-    const nP = cadPiani ? cadPiani.length : piani.length;
+    const tratto = cad && cad.tratto && cad.tratto.length ? cad.tratto : null;
+    const cadPiani = !tratto && cadPianiTutti.length ? cadPianiTutti : null;
+    const nP = tratto ? tratto.length : cadPiani ? cadPiani.length : piani.length;
     const dettagli = [], impiantiLocali = [];
+
+    // --- resa fedele al tratto: ogni segmento del disegno, curve comprese
+    if (tratto){
+      const M = materialiArredo(THREE);
+      const HP = 3.0; // 2,70 netti + solaio
+      const matAcqua = new THREE.MeshStandardMaterial({ color: 0x5f93a8, roughness: .15, metalness: .1, transparent: true, opacity: .82, emissive: 0x5f93a8, emissiveIntensity: .25 });
+      const matBordo = new THREE.MeshStandardMaterial({ color: 0xd8d2c0, roughness: .6 });
+      const matVetroT = new THREE.MeshStandardMaterial({ color: 0xb9c9c2, roughness: .18, metalness: .15, transparent: true, opacity: .5, emissive: 0x8fa39a, emissiveIntensity: .12 });
+      const classi = {
+        muro:      { h: 2.75, th: .16, mat: M.muro },
+        tramezzo:  { h: 2.6,  th: .09, mat: M.cartongesso },
+        vetro:     { h: 2.55, th: .05, mat: matVetroT },
+        parapetto: { h: 1.1,  th: .1,  mat: M.muro },
+        ascensore: { h: 2.75, th: .12, mat: M.cemento },
+        scala:     { h: .5,   th: .06, mat: M.cemento },
+        piscina:   { h: .35,  th: .12, mat: matBordo },
+        pav:       { h: .06,  th: .06, mat: matBordo },
+        porta:     { h: 2.1,  th: .05, mat: M.legno },
+        pilastro:  { h: 2.75, th: .3,  mat: M.cemento },
+        struttura: { h: 2.75, th: .18, mat: M.cemento },
+        arredo:    { h: .62,  th: .045, mat: M.legno },
+        elettrico: { h: .06,  th: .03, y0: 2.35, mat: new THREE.MeshStandardMaterial({ color: 0xc8963c, emissive: 0xc8963c, emissiveIntensity: .35, roughness: .5 }) },
+        idrico:    { h: .06,  th: .04, y0: .12, mat: new THREE.MeshStandardMaterial({ color: 0x5f93a8, emissive: 0x5f93a8, emissiveIntensity: .3, roughness: .5 }) },
+      };
+      const matVerde = new THREE.MeshStandardMaterial({ color: 0x8aa37a, roughness: .95 });
+      tratto.forEach((pc, i) => {
+        const g = new THREE.Group();
+        g.userData.baseY = i * HP;
+        g.position.y = g.userData.baseY;
+        if (pc.perimetro && pc.perimetro.length > 2){
+          const shp = shapeDaPerimetro(THREE, pc.perimetro);
+          const gSol = new THREE.ExtrudeGeometry(shp, { depth: SOLAIO, bevelEnabled: false });
+          gSol.rotateX(-Math.PI / 2);
+          const sol = new THREE.Mesh(gSol, matSolaio);
+          sol.position.y = SOLAIO; sol.receiveShadow = true; sol.castShadow = true;
+          g.add(sol);
+        }
+        for (const [cl, def] of Object.entries(classi)){
+          const segs = (pc.segs && pc.segs[cl]) || [];
+          if (!segs.length) continue;
+          const h = (cl === 'tramezzo' && i === 0) ? 1.0 : def.h;
+          istanzeSegmenti(THREE, g, segs, def.mat, h, SOLAIO + (def.y0 || 0), def.th, cl === 'arredo' || cl === 'muro' ? 2400 : 1200);
+        }
+        (pc.verde || []).forEach(v => {
+          if (v.length < 3) return;
+          const gV = new THREE.ExtrudeGeometry(shapeDaPerimetro(THREE, v), { depth: .05, bevelEnabled: false });
+          gV.rotateX(-Math.PI / 2);
+          const pr = new THREE.Mesh(gV, matVerde);
+          pr.position.y = SOLAIO + .06; g.add(pr);
+        });
+        (pc.acqua || []).forEach(a => {
+          if (a.length < 3) return;
+          const gA = new THREE.ExtrudeGeometry(shapeDaPerimetro(THREE, a), { depth: .16, bevelEnabled: false });
+          gA.rotateX(-Math.PI / 2);
+          const acq = new THREE.Mesh(gA, matAcqua);
+          acq.position.y = SOLAIO + .3; g.add(acq);
+        });
+        // unita' del database distribuite dentro il perimetro vero del piano
+        const dbU = ((piani[i] && piani[i].unita) || []);
+        if (dbU.length && pc.perimetro.length > 2){
+          const bx = pc.perimetro.map(p => p[0]), bz = pc.perimetro.map(p => p[1]);
+          const x0 = Math.min(...bx), x1 = Math.max(...bx);
+          const zc = -(Math.min(...bz) + Math.max(...bz)) / 2;
+          const prof = Math.min(9, (Math.max(...bz) - Math.min(...bz)) - 4);
+          const span = (x1 - x0) - 2.4;
+          dbU.forEach((u, j) => {
+            const w = Math.max(2.2, span / dbU.length - .5);
+            const box = new THREE.Mesh(new THREE.BoxGeometry(w, 2.3, Math.max(prof, 2.5)),
+              new THREE.MeshStandardMaterial({ color: STATO_COLORE[u.stato] || 0xd9d2c2, roughness: .55, transparent: true, opacity: .22, depthWrite: false }));
+            box.position.set(x0 + 1.2 + (j + .5) * (span / dbU.length), SOLAIO + 1.5, zc);
+            box.userData.unita = u;
+            g.add(box); pickables.push(box);
+          });
+        }
+        const lab = etichetta(THREE, 'P ' + pc.nome, '#6b7261');
+        const px = pc.perimetro.length ? pc.perimetro[0] : [0, 0];
+        lab.position.set(px[0] - 2, SOLAIO + 1.4, -px[1]);
+        lab.visible = false; g.add(lab); etichette.push(lab);
+        edificio.add(g); gruppiPiano.push(g);
+      });
+    }
 
     if (cadPiani){
       const M = materialiArredo(THREE);
@@ -398,7 +481,7 @@
       });
     }
 
-    if (!cadPiani) piani.forEach((p, i) => {
+    if (!cadPiani && !tratto) piani.forEach((p, i) => {
       const g = new THREE.Group();
       g.userData.baseY = i * (H_PIANO + GAP);
       g.position.y = g.userData.baseY;
@@ -574,7 +657,7 @@
       edificio.add(g); gruppiPiano.push(g);
     });
 
-    const hTot = isExMacro ? 8 : nP * (H_PIANO + GAP);
+    const hTot = isExMacro ? 8 : tratto ? nP * 3.0 : nP * (H_PIANO + GAP);
 
     // EX MACRO: capannone ricostruito dalla tavola - platea, pilastri reali, travi,
     // nastro vetrato dei prospetti, blocco uffici, portoni, lucernario e rooftop Clivet
@@ -639,7 +722,7 @@
     }
 
     // copertura con volumi tecnici reali (pompa di calore, VMC)
-    if (!isExMacro){
+    if (!isExMacro && !tratto){
     const tetto = new THREE.Group();
     tetto.userData.baseY = hTot;
     tetto.position.y = hTot;
