@@ -396,27 +396,6 @@
         g.add(lab); etichette.push(lab);
         edificio.add(g); gruppiPiano.push(g);
       });
-      // sistemazione esterna reale dalla planimetria generale (lotto e piscina condominiale)
-      if (cad.esterno){
-        const M2 = materialiArredo(THREE);
-        if (cad.esterno.lotto && cad.esterno.lotto.length > 2){
-          const curvaL = new THREE.CatmullRomCurve3(cad.esterno.lotto.map(p => new THREE.Vector3(p[0], .22, -p[1])), false, 'catmullrom', 0);
-          const muretto = new THREE.Mesh(new THREE.TubeGeometry(curvaL, cad.esterno.lotto.length * 3, .18, 6),
-            new THREE.MeshStandardMaterial({ color: 0xb3ada0, roughness: .9 }));
-          muretto.castShadow = true; edificio.add(muretto);
-        }
-        if (cad.esterno.piscina){
-          const shpP = shapeDaPerimetro(THREE, cad.esterno.piscina.pts);
-          const deck = new THREE.Mesh(new THREE.ExtrudeGeometry(shpP, { depth: .12, bevelEnabled: false }), M2.legno || matSolaio);
-          deck.rotateX(-Math.PI / 2); deck.position.y = .1; deck.scale.set(1.25, 1, 1.25); edificio.add(deck);
-          const acquaC = new THREE.Mesh(new THREE.ExtrudeGeometry(shpP, { depth: .14, bevelEnabled: false }),
-            new THREE.MeshStandardMaterial({ color: 0x5f93a8, roughness: .15, transparent: true, opacity: .82, emissive: 0x5f93a8, emissiveIntensity: .25 }));
-          acquaC.rotateX(-Math.PI / 2); acquaC.position.y = .18; edificio.add(acquaC);
-          const labC = etichetta(THREE, 'Piscina condominiale 12,00 mq', '#5f93a8');
-          const pc0 = cad.esterno.piscina.pts[0];
-          labC.position.set(pc0[0], 2.2, -pc0[1]); labC.visible = false; edificio.add(labC); etichette.push(labC);
-        }
-      }
     }
 
     if (!cadPiani) piani.forEach((p, i) => {
