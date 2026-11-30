@@ -325,7 +325,7 @@
       const matVerde = new THREE.MeshStandardMaterial({ color: 0x8aa37a, roughness: .95 });
       tratto.forEach((pc, i) => {
         const g = new THREE.Group();
-        g.userData.baseY = i * HP;
+        g.userData.baseY = (typeof pc.z === 'number') ? pc.z : i * HP;
         g.position.y = g.userData.baseY;
         if (pc.perimetro && pc.perimetro.length > 2){
           const shp = shapeDaPerimetro(THREE, pc.perimetro);
@@ -338,7 +338,8 @@
         for (const [cl, def] of Object.entries(classi)){
           const segs = (pc.segs && pc.segs[cl]) || [];
           if (!segs.length) continue;
-          const h = (cl === 'tramezzo' && i === 0) ? 1.0 : def.h;
+          let h = (cl === 'tramezzo' && i === 0) ? 1.0 : def.h;
+          if (pc.hMax) h = Math.min(h, pc.hMax);
           istanzeSegmenti(THREE, g, segs, def.mat, h, SOLAIO + (def.y0 || 0), def.th, cl === 'arredo' || cl === 'muro' ? 2400 : 1200);
         }
         (pc.verde || []).forEach(v => {
@@ -657,7 +658,7 @@
       edificio.add(g); gruppiPiano.push(g);
     });
 
-    const hTot = isExMacro ? 8 : tratto ? nP * 3.0 : nP * (H_PIANO + GAP);
+    const hTot = isExMacro ? 8 : tratto ? ((typeof tratto[nP-1].z === 'number' ? tratto[nP-1].z : (nP-1) * 3.0) + 1.2) : nP * (H_PIANO + GAP);
 
     // EX MACRO: capannone ricostruito dalla tavola - platea, pilastri reali, travi,
     // nastro vetrato dei prospetti, blocco uffici, portoni, lucernario e rooftop Clivet
