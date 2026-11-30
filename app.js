@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '30 novembre, ore 11:10';
+const APP_AGGIORNATO = '30 novembre, ore 11:25';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
