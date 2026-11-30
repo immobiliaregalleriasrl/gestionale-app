@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '27 novembre, ore 18:05';
+const APP_AGGIORNATO = '30 novembre, ore 11:10';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
@@ -1803,7 +1803,7 @@ async function fillSchedaCad(){
   const s = cad.scheda;
   const sez = [
     ['Altezze e struttura', s.altezze], ['Parcheggi ed esterne', s.parcheggi], ['Piscine', s.piscine],
-    ['Aree comuni', s.comuni], ['Impianti e predisposizioni', s.impianti], ['Energia', s.energia], ['Ampliamento', s.ampliamento]
+    ['Aree comuni', s.comuni], ['Serramenti', s.serramenti], ['Impianti e predisposizioni', s.impianti], ['Energia', s.energia], ['Ampliamento', s.ampliamento]
   ].filter(x => x[1] && x[1].length);
   let html = `<div class="mini-head">${ic('file',17)}<h3>Scheda tecnica dal progetto</h3></div>`;
   sez.forEach(([titolo, righe]) => {
