@@ -165,7 +165,17 @@ input,select,textarea{font:inherit; color:var(--ink)}
 /* ---------- Liste ---------- */
 .filters{display:flex; gap:10px; margin-bottom:16px; flex-wrap:wrap}
 .filters .field{max-width:280px}
-.list{display:flex; flex-direction:column; gap:8px}
+/* liste: un unico blocco con righe sottili, azioni che compaiono al passaggio */
+.list{display:flex; flex-direction:column; gap:0; background:var(--card); border:1px solid var(--line);
+  border-radius:18px; overflow:hidden; box-shadow:var(--shadow)}
+.list > .item{border:0; border-radius:0; box-shadow:none; background:transparent;
+  border-bottom:1px solid var(--line); padding:12px 18px}
+.list > .item:last-child{border-bottom:0}
+.list > .item:hover{background:var(--hover)}
+.list > .item .tag{margin-top:5px}
+.list > .item .actions{opacity:0; transition:opacity .15s}
+.list > .item:hover .actions, .list > .item:focus-within .actions{opacity:1}
+@media (hover:none){ .list > .item .actions{opacity:1} }
 .item{
   display:flex; align-items:center; gap:14px;
   background:var(--card); border:1px solid var(--line); border-radius:16px;
@@ -547,3 +557,73 @@ textarea.field{min-height:84px; resize:vertical}
 .sc-det summary::marker{ color:var(--terracotta, #c06b4a); }
 .sc-det .g-l10-row{ margin-left:10px; }
 .top-ver{ margin-left:auto; font-size:11px; letter-spacing:.04em; color:var(--salvia-scuro, #8a9183); opacity:.75; white-space:nowrap; }
+
+
+/* ---------- Attivita' per cantiere ---------- */
+.tk-sum{display:grid; grid-template-columns:repeat(4,1fr); gap:0; margin:4px 0 18px;
+  background:var(--card); border:1px solid var(--line); border-radius:18px; overflow:hidden}
+.tk-sum > div{padding:14px 18px; border-right:1px solid var(--line)}
+.tk-sum > div:last-child{border-right:0}
+.tk-sum b{display:block; font-family:var(--gos-display); font-weight:400; font-size:28px; line-height:1; color:var(--ink)}
+.tk-sum span{font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--mute)}
+.tk-sum .is-late b, .tk-sum .is-late span{color:var(--danger)}
+.tk-tabs{margin:4px 0 18px}
+.tk-n{margin-left:7px; font-size:11px; opacity:.7}
+.tk-group{margin:0 0 22px}
+.tk-ghead{display:flex; align-items:center; gap:12px; margin:0 4px 8px}
+.tk-ghead h3{margin:0; font-family:var(--gos-display); font-weight:400; font-size:19px; color:var(--ink)}
+.tk-gcount{font-size:12px; color:var(--mute)}
+.tk-gbar{margin-left:auto; width:110px; height:4px; border-radius:4px; background:var(--line); overflow:hidden}
+.tk-gbar i{display:block; height:100%; background:var(--sage)}
+.tk-list{background:var(--card); border:1px solid var(--line); border-radius:18px; overflow:hidden; box-shadow:var(--shadow)}
+.tk-row{display:flex; align-items:flex-start; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line)}
+.tk-row:last-child{border-bottom:0}
+.tk-row:hover{background:var(--hover)}
+.tk-check{flex:none; width:22px; height:22px; margin-top:1px; border-radius:50%; border:1.5px solid var(--line3);
+  background:transparent; color:var(--on-acc); font-size:12px; line-height:1; cursor:pointer; padding:0}
+.tk-check:hover{border-color:var(--sage)}
+.tk-done .tk-check{background:var(--sage); border-color:var(--sage)}
+.tk-body{flex:1; min-width:0; cursor:pointer}
+.tk-title{font-size:14.5px; color:var(--ink); line-height:1.35}
+.tk-done .tk-title{color:var(--mute); text-decoration:line-through; text-decoration-color:var(--line3)}
+.tk-meta{display:flex; flex-wrap:wrap; gap:6px 12px; margin-top:4px; font-size:12px; color:var(--mute)}
+.tk-date.soon{color:var(--gold-ink)}
+.tk-date.late{color:var(--danger); font-weight:500}
+.tk-flag{color:var(--gold-ink)}
+.tk-note{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:46ch}
+.tk-del{flex:none; background:none; border:0; color:var(--mute2); font-size:18px; line-height:1; padding:0 2px; cursor:pointer; opacity:0}
+.tk-row:hover .tk-del{opacity:1}
+.tk-del:hover{color:var(--danger)}
+@media (hover:none){ .tk-del{opacity:.6} }
+@media (max-width:700px){
+  .tk-sum{grid-template-columns:repeat(2,1fr)}
+  .tk-sum > div:nth-child(2){border-right:0}
+  .tk-sum > div:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .tk-gbar{width:70px}
+}
+
+/* ---------- Pallina Galleria AI ---------- */
+.ai-fab{position:fixed; right:24px; bottom:24px; z-index:80; width:56px; height:56px; border-radius:50%;
+  border:0; background:var(--deep); color:var(--on-deep); display:grid; place-items:center; font-size:26px;
+  box-shadow:0 8px 24px -6px rgba(40,38,30,.45); cursor:pointer; transition:transform .15s}
+.ai-fab:hover{transform:scale(1.06)}
+.ai-fab.busy{animation:aiPulse 1.2s ease-in-out infinite}
+@keyframes aiPulse{0%,100%{box-shadow:0 0 0 0 rgba(145,111,65,.45)}50%{box-shadow:0 0 0 12px rgba(145,111,65,0)}}
+.ai-drawer{position:fixed; right:24px; bottom:92px; z-index:79; width:min(420px, calc(100vw - 32px));
+  max-height:min(640px, calc(100vh - 130px)); display:flex; flex-direction:column;
+  background:var(--card); border:1px solid var(--line); border-radius:20px; box-shadow:0 18px 50px -12px rgba(40,38,30,.35); overflow:hidden}
+.ai-dhead{display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:14px 16px 10px; border-bottom:1px solid var(--line)}
+.ai-dsub{font-size:11.5px; color:var(--mute)}
+.ai-dform{display:flex; gap:8px; align-items:flex-end; padding:12px 14px; border-bottom:1px solid var(--line)}
+.ai-dform textarea{flex:1; resize:none; min-height:44px}
+.ai-dbody{overflow:auto; padding:12px 14px; display:flex; flex-direction:column; gap:10px}
+.ai-msg{padding:10px 12px; border-radius:14px; background:var(--bg2)}
+.ai-msg p{margin:4px 0 0; font-size:13.5px; color:var(--ink)}
+.ai-tu{border-left:3px solid var(--line3)}
+.ai-lei{border-left:3px solid var(--gold); background:var(--card2, var(--card))}
+.ai-prop{display:flex; gap:10px; align-items:center; margin-top:8px; padding:10px; border:1px solid var(--line); border-radius:12px; background:var(--card)}
+.ai-prop-act{display:flex; gap:6px; flex:none}
+@media (max-width:700px){
+  .ai-fab{bottom:84px; right:16px; width:52px; height:52px}
+  .ai-drawer{right:16px; bottom:146px}
+}

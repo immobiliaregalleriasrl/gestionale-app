@@ -1,5 +1,5 @@
 // Galleria OS - service worker: cache dei soli file statici (mai i dati)
-const CACHE = 'gos-static-v34';
+const CACHE = 'gos-static-v35';
 const ASSETS = ['./','index.html','style.css','fonts.css','app.js','config.js','vendor/supabase.js','vendor/three-bundle.js','gemello.js','dati-cad.js','assets/logo.png','assets/mark.png','assets/icon.png','assets/pianta-veridia.png','assets/pianta-gwp.png','manifest.webmanifest',
   'assets/fonts/eb-garamond-latin-400-normal.woff2','assets/fonts/eb-garamond-latin-500-normal.woff2','assets/fonts/eb-garamond-latin-400-italic.woff2',
   'assets/fonts/geist-sans-latin-300-normal.woff2','assets/fonts/geist-sans-latin-400-normal.woff2','assets/fonts/geist-sans-latin-500-normal.woff2','assets/fonts/geist-sans-latin-600-normal.woff2',

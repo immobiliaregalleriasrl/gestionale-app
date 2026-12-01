@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '1 dicembre, ore 12:35';
+const APP_AGGIORNATO = '1 dicembre, ore 15:40';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
@@ -14,7 +14,8 @@ let session = null, profile = null;
 let view = 'home', search = '', filterProject = 'all', modal = null, authMode = 'login';
 let projOpen = null, projTab = 'units', evFilter = 'Tutti', docFilter = 'cartelle', docCat = 'Tutte', docCartella = '';
 let calMese = '', calGiorno = ''; // mese e giorno selezionati del calendario
-let aiLog = [], aiBusy = false, aiPrefill = '';
+let taskVista = 'aperte'; // aperte | completate | tutte
+let aiLog = [], aiBusy = false, aiPrefill = '', aiOpen = false;
 let heroIdx = 0, adminTab = 'impostazioni', chatChannel = 'team';
 const can = p => isAdmin() || !profile || !profile.permessi || profile.permessi[p] !== false;
 const cache = {};           // tabella -> righe
@@ -649,18 +650,39 @@ async function viewAI(){
         </div>
       </form>
     </div>
-    ${aiLog.map(m => m.role === 'user'
-      ? `<div class="panel" style="border-left:3px solid var(--line3)"><div class="eyebrow">Tu</div><p style="margin:6px 0 0">${esc(m.text)}</p></div>`
-      : `<div class="panel" style="border-left:3px solid var(--gold)"><div class="eyebrow">Galleria AI${m.engine && ENGINES[m.engine] ? ' · ' + ENGINES[m.engine].label : ''}</div>
-         ${m.text ? `<p style="margin:6px 0 10px;white-space:pre-wrap">${esc(m.text)}</p>` : ''}
-         ${(m.proposals||[]).map((pr,i) => `<div class="item" style="margin-bottom:8px"><div class="item-main">
+    ${aiLogHtml(aiLog)}`);
+}
+function aiLogHtml(log){
+  return log.map(m => m.role === 'user'
+      ? `<div class="ai-msg ai-tu"><div class="eyebrow">Tu</div><p>${esc(m.text)}</p></div>`
+      : `<div class="ai-msg ai-lei"><div class="eyebrow">Galleria AI${m.engine && ENGINES[m.engine] ? ' · ' + ENGINES[m.engine].label : ''}</div>
+         ${m.text ? `<p style="white-space:pre-wrap">${esc(m.text)}</p>` : ''}
+         ${(m.proposals||[]).map((pr,i) => `<div class="ai-prop"><div class="item-main">
             <div class="item-title">${esc(propTitle(pr))}</div>
             <div class="item-detail">${esc(propDetail(pr))}</div>
             <span class="tag gold">${esc(MODULES[pr.tabella] ? MODULES[pr.tabella].title : pr.tabella)}</span></div>
-            <div class="actions">${pr.done ? '<span class="tag sage">Salvato</span>' : pr.skipped ? '<span class="tag">Scartato</span>' :
+            <div class="ai-prop-act">${pr.done ? '<span class="tag sage">Salvato</span>' : pr.skipped ? '<span class="tag">Scartato</span>' :
             `<button class="btn small" data-ai-ok="${m.id}:${i}">Conferma</button>
              <button class="icon-btn" data-ai-no="${m.id}:${i}">Scarta</button>`}</div></div>`).join('')}
-       </div>`).join('')}`);
+       </div>`).join('');
+}
+// pallina dell'IA: sempre a portata, su ogni pagina
+function aiDrawerHtml(){
+  if (!(isStaff() && can('ai'))) return '';
+  const eng = AI_ENGINE(), both = eng === 'entrambi';
+  const hasKey = both ? !!(AI_KEY('claude') && AI_KEY('chatgpt')) : !!AI_KEY(eng);
+  const fab = view === 'ai' ? '' : `<button class="ai-fab ${aiOpen ? 'open' : ''} ${aiBusy ? 'busy' : ''}" id="ai-fab" aria-label="${aiOpen ? 'Chiudi' : 'Apri'} Galleria AI">${aiOpen ? '×' : ic('sparkle', 22)}</button>`;
+  if (!aiOpen || view === 'ai') return fab;
+  return fab + `<div class="ai-drawer" role="dialog" aria-label="Galleria AI">
+    <div class="ai-dhead"><div><div class="eyebrow">Galleria AI</div><span class="ai-dsub">${both ? 'Claude e ChatGPT' : (ENGINES[eng]||{}).label || ''} · nulla si salva senza conferma</span></div>
+      <button class="icon-btn" data-go="ai" title="Apri a pagina intera">⤢</button></div>
+    ${!hasKey ? `<div class="ai-dbody"><p class="item-detail">Per usare l'assistente serve la chiave del motore scelto.</p><button class="btn small" data-go="ai">Collega</button></div>` : `
+    <form id="ai-form-d" class="ai-dform">
+      <textarea class="field" id="ai-input-d" rows="2" placeholder="Chiedi o detta: un cliente, una visita, una scadenza, una domanda sui dati...">${esc(aiPrefill)}</textarea>
+      <button class="btn" type="submit" ${aiBusy ? 'disabled' : ''}>${aiBusy ? '...' : 'Invia'}</button>
+    </form>
+    <div class="ai-dbody">${aiLog.length ? aiLogHtml(aiLog.slice(0, 8)) : `<p class="item-detail">Scrivi come parleresti a una collega: "Ho visto oggi i Rossi per un bilocale Veridia, richiamali giovedì".</p>`}</div>`}
+  </div>`;
 }
 const propTitle = pr => pr.dati && (pr.dati.nome || pr.dati.titolo) || 'Nuovo elemento';
 function propDetail(pr){
@@ -816,8 +838,15 @@ function render(){
     ${[['home','Home','home'],['units','Unità','building'],['clients','Clienti','users'],[isStaff()?'tasks':'deals', isStaff()?'Attività':'Trattative', isStaff()?'check':'briefcase'],['more','Altro','more']]
       .map(([k,s,i]) => `<button data-go="${k}" class="${view===k?'active':''}">${ic(i)}${s}</button>`).join('')}
   </nav>
+  ${aiDrawerHtml()}
   ${modal ? modalHtml() : ''}`;
-  document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+  document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { if (b.dataset.go === 'ai') aiOpen = false; go(b.dataset.go); });
+  const fab = $('ai-fab'); if (fab) fab.onclick = () => { aiOpen = !aiOpen; render(); if (aiOpen){ const t = $('ai-input-d'); if (t) t.focus(); } };
+  const afd = $('ai-form-d'); if (afd){
+    const ta = $('ai-input-d');
+    ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); afd.requestSubmit(); } };
+    afd.onsubmit = e => { e.preventDefault(); const t = ta.value.trim(); if (!t || aiBusy) return; aiPrefill = ''; aiSend(t); };
+  }
   const us = $('u-search'); if (us) us.onclick = async () => {
     const t = ['units','clients','deals','agencies','suppliers','tasks','events'].filter(x => isStaff() || ['units','clients','deals'].includes(x));
     await Promise.all(t.map(x => fetchTable(x)));
@@ -1075,6 +1104,7 @@ async function viewCollection(k){
     agencies:'Partner commerciali.', suppliers:'Imprese, tecnici e consulenti.', tasks:'Cose da fare, per progetto.', events:'Appuntamenti e riunioni.'};
   const hasProjFilter = ['units','clients','tasks','deals','events'].includes(k);
   let body;
+  if (k === 'tasks') return viewAttivita(list);
   if (k === 'deadlines'){
     await fetchTable('suppliers');
     if (evFilter !== 'Tutti' && ['Contratto tecnico','Pagamento','Bolletta','Fattura','Adempimento','Altro'].includes(evFilter))
@@ -1169,6 +1199,99 @@ async function viewCollection(k){
     </div>` + body
   + (k==='units' && !isStaff() ? `<p class="footnote">Visualizzi le unità commercializzabili. Per informazioni su prezzi e condizioni contatta Galleria Immobiliare.</p>` : '');
 }
+// ---------- Attivita': raggruppate per cantiere, scadenze in evidenza ----------
+const MESI = ['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
+function taskProj(x){
+  // progetto dal campo; se manca, dal prefisso del titolo ("Ex Macro · ...")
+  const m = /^\s*([^·]{2,40}?)\s*·\s*(.+)$/.exec(x.titolo || '');
+  if (x.project_id){
+    const nome = projName(x.project_id) || 'Senza cantiere';
+    const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const ripete = m && (norm(nome).includes(norm(m[1])) || norm(m[1]).includes(norm(nome)));
+    return { nome, titolo: ripete ? m[2] : x.titolo, key: x.project_id };
+  }
+  if (m){
+    const p = projects.find(p => (p.nome || '').toLowerCase().includes(m[1].toLowerCase().trim()));
+    return { nome: p ? p.nome : m[1].trim(), titolo: m[2], key: p ? p.id : 'tx:' + m[1].trim().toLowerCase() };
+  }
+  return { nome: 'Generali', titolo: x.titolo, key: 'gen' };
+}
+function taskScad(x){
+  if (!x.scadenza) return null;
+  const oggi = new Date(); oggi.setHours(0,0,0,0);
+  const d = new Date(x.scadenza + 'T12:00:00'); d.setHours(0,0,0,0);
+  const gg = Math.round((d - oggi) / 864e5);
+  const testo = gg === 0 ? 'oggi' : gg === 1 ? 'domani' : gg === -1 ? 'ieri'
+    : gg < 0 ? `${-gg} giorni fa` : gg <= 7 ? `tra ${gg} giorni` : `${d.getDate()} ${MESI[d.getMonth()]}`;
+  return { gg, testo, cls: x.stato === 'Completata' ? '' : gg < 0 ? 'late' : gg <= 2 ? 'soon' : '' };
+}
+function taskRiga(x){
+  const tp = taskProj(x), s = taskScad(x), fatta = x.stato === 'Completata';
+  return `<div class="tk-row ${fatta ? 'tk-done' : ''}">
+    <button class="tk-check" data-toggle="${x.id}" aria-label="${fatta ? 'Riapri' : 'Segna come fatta'}">${fatta ? '✓' : ''}</button>
+    <div class="tk-body" data-edit="${x.id}" data-edit-k="tasks" role="button" tabindex="0">
+      <div class="tk-title">${esc(tp.titolo)}</div>
+      ${(x.stato === 'In corso' || s || x.note) ? `<div class="tk-meta">
+        ${x.stato === 'In corso' ? '<span class="tk-flag">In corso</span>' : ''}
+        ${s ? `<span class="tk-date ${s.cls}">${s.cls === 'late' ? 'scaduta ' : ''}${esc(s.testo)}</span>` : ''}
+        ${x.note ? `<span class="tk-note">${esc(String(x.note).slice(0, 90))}</span>` : ''}
+      </div>` : ''}
+    </div>
+    <button class="tk-del" data-del="${x.id}" data-del-k="tasks" aria-label="Elimina">×</button>
+  </div>`;
+}
+function viewAttivita(list){
+  const tutte = list;
+  const aperte = tutte.filter(x => x.stato !== 'Completata');
+  const late = aperte.filter(x => { const s = taskScad(x); return s && s.gg < 0; });
+  const settimana = aperte.filter(x => { const s = taskScad(x); return s && s.gg >= 0 && s.gg <= 7; });
+  const fatte = tutte.filter(x => x.stato === 'Completata');
+  const mostra = taskVista === 'aperte' ? aperte : taskVista === 'completate' ? fatte : tutte;
+  const ord = (a, b) => {
+    const da = a.stato === 'Completata', db = b.stato === 'Completata';
+    if (da !== db) return da ? 1 : -1;
+    if (a.scadenza && b.scadenza) return a.scadenza.localeCompare(b.scadenza);
+    if (a.scadenza) return -1; if (b.scadenza) return 1;
+    return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+  };
+  const gruppi = {};
+  mostra.forEach(x => { const tp = taskProj(x); (gruppi[tp.key] = gruppi[tp.key] || { nome: tp.nome, voci: [] }).voci.push(x); });
+  const totPer = {};
+  tutte.forEach(x => { const k2 = taskProj(x).key; totPer[k2] = totPer[k2] || { tot: 0, fatte: 0 }; totPer[k2].tot++; if (x.stato === 'Completata') totPer[k2].fatte++; });
+  const blocchi = Object.entries(gruppi)
+    .sort((a, b) => b[1].voci.filter(x => { const s = taskScad(x); return s && s.gg < 0 && x.stato !== 'Completata'; }).length
+                  - a[1].voci.filter(x => { const s = taskScad(x); return s && s.gg < 0 && x.stato !== 'Completata'; }).length
+                  || a[1].nome.localeCompare(b[1].nome))
+    .map(([key, g]) => {
+      const t = totPer[key] || { tot: g.voci.length, fatte: 0 };
+      const pct = t.tot ? Math.round(t.fatte / t.tot * 100) : 0;
+      return `<section class="tk-group">
+        <header class="tk-ghead">
+          <h3>${esc(g.nome)}</h3>
+          <span class="tk-gcount">${g.voci.length} ${taskVista === 'completate' ? 'completate' : 'da fare'}</span>
+          <span class="tk-gbar" title="${t.fatte} su ${t.tot} completate"><i style="width:${pct}%"></i></span>
+        </header>
+        <div class="tk-list">${g.voci.sort(ord).map(taskRiga).join('')}</div>
+      </section>`;
+    }).join('');
+  const chip = (id, label, n) => `<button class="tab ${taskVista === id ? 'active' : ''}" data-tkv="${id}">${label}<span class="tk-n">${n}</span></button>`;
+  return headrow('Attività', 'Cosa c\'è da fare, cantiere per cantiere.', `<button class="btn" data-add="tasks">+ Aggiungi</button>`)
+  + `<div class="tk-sum">
+      <div><b>${aperte.length}</b><span>da fare</span></div>
+      <div class="${late.length ? 'is-late' : ''}"><b>${late.length}</b><span>in ritardo</span></div>
+      <div><b>${settimana.length}</b><span>entro 7 giorni</span></div>
+      <div><b>${fatte.length}</b><span>completate</span></div>
+    </div>
+    <div class="filters">
+      <input id="search" class="field" placeholder="Cerca..." value="${esc(search)}" aria-label="Cerca">
+      <select class="field" id="pfilter" style="max-width:230px">
+        <option value="all">Tutti i progetti</option>
+        ${projects.map(p=>`<option value="${p.id}" ${filterProject===p.id?'selected':''}>${esc(p.nome)}</option>`).join('')}</select>
+    </div>
+    <div class="tabs tk-tabs">${chip('aperte', 'Da fare', aperte.length)}${chip('completate', 'Completate', fatte.length)}${chip('tutte', 'Tutte', tutte.length)}</div>
+    ${blocchi || `<div class="empty">${taskVista === 'completate' ? 'Nessuna attività completata.' : 'Niente da fare: tutto in ordine.'}</div>`}`;
+}
+
 function canAdd(k){
   if (isStaff()) return true;
   return ['clients','deals'].includes(k); // le agenzie registrano i propri clienti e trattative
@@ -1655,6 +1778,8 @@ function bindContent(){
     if (error) return toast(error.message, 1);
     delete cache.tasks; render();
   });
+  document.querySelectorAll('[data-tkv]').forEach(b => b.onclick = () => { taskVista = b.dataset.tkv; rerenderContent(); });
+  document.querySelectorAll('.tk-body[data-edit]').forEach(el => el.onkeydown = e => { if (e.key === 'Enter') el.click(); });
   const s = $('search'); if (s) s.oninput = () => { search = s.value; rerenderContent(); };
   const pf = $('pfilter'); if (pf) pf.onchange = () => { filterProject = pf.value; rerenderContent(); };
   const ap = $('add-proj'); if (ap) ap.onclick = () => { modal = {type:'project', id:null}; render(); };
@@ -1692,7 +1817,7 @@ function bindContent(){
   const qb = $('quick-ai'); if (qb) qb.onsubmit = e => {
     e.preventDefault();
     const t = $('quick-ai-input').value.trim(); if (!t) return;
-    aiPrefill = ''; view = 'ai'; render(); aiSend(t);
+    aiPrefill = ''; aiOpen = true; aiSend(t);
   };
   document.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => downloadDoc(b.dataset.dl));
   document.querySelectorAll('[data-deldoc]').forEach(b => b.onclick = async () => {
