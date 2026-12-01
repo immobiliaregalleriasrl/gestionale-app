@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '30 novembre, ore 17:35';
+const APP_AGGIORNATO = '1 dicembre, ore 12:35';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
@@ -614,7 +614,7 @@ async function viewProject(){
 const LS = (k, v) => { try{ if (v === undefined) return localStorage.getItem(k) || ''; if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }catch{} return v || ''; };
 const AI_ENGINE = () => LS('gos-ai-engine') || 'claude';
 const ENGINES = {
-  claude:  {label:'Claude', ls:'gos-ai-key',  model:'claude-sonnet-4-5', hint:'console.anthropic.com → API keys', ph:'sk-ant-...'},
+  claude:  {label:'Claude', ls:'gos-ai-key',  model:'claude-sonnet-5-5', hint:'console.anthropic.com → API keys', ph:'sk-ant-...'},
   chatgpt: {label:'ChatGPT', ls:'gos-oai-key', model:'gpt-4.1', hint:'platform.openai.com → API keys', ph:'sk-...'},
 };
 const AI_KEY = (e) => LS(ENGINES[e || AI_ENGINE()].ls);
