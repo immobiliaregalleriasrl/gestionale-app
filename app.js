@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '1 dicembre, ore 15:40';
+const APP_AGGIORNATO = '2 dicembre, ore 12:50';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
@@ -15,7 +15,38 @@ let view = 'home', search = '', filterProject = 'all', modal = null, authMode = 
 let projOpen = null, projTab = 'units', evFilter = 'Tutti', docFilter = 'cartelle', docCat = 'Tutte', docCartella = '';
 let calMese = '', calGiorno = ''; // mese e giorno selezionati del calendario
 let taskVista = 'aperte'; // aperte | completate | tutte
-let aiLog = [], aiBusy = false, aiPrefill = '', aiOpen = false;
+let aiLog = (() => { try { return JSON.parse(localStorage.getItem('gos-ai-log') || '[]'); } catch { return []; } })();
+let aiBusy = false, aiPrefill = '', aiOpen = false;
+function aiSalva(){
+  try { localStorage.setItem('gos-ai-log', JSON.stringify(aiLog.slice(0, 80))); } catch {}
+}
+// le battute precedenti, dalla piu' vecchia, nel formato che i motori capiscono
+function aiNuova(e){
+  if (e) e.preventDefault();
+  if (!confirm('Iniziare una nuova conversazione? Quella attuale viene archiviata e l\'IA non la terrà più presente.')) return;
+  try { const arch = JSON.parse(localStorage.getItem('gos-ai-archivio') || '[]'); arch.unshift({data: new Date().toISOString(), log: aiLog}); localStorage.setItem('gos-ai-archivio', JSON.stringify(arch.slice(0, 20))); } catch {}
+  aiLog = []; aiSalva(); render();
+}
+function aiStorico(ENG){
+  const out = [];
+  aiLog.slice(1, 41).reverse().forEach(m => {
+    if (m.role === 'user'){ out.push({role:'user', content: m.text}); return; }
+    if (m.engine && m.engine !== ENG) return;
+    if (/^Richiesta non riuscita|^Non sono riuscita/.test(m.text || '')) return;
+    const prop = (m.proposals || []).map(p => `${(MODULES[p.tabella] || {}).title || p.tabella} "${propTitle(p)}" (${p.done ? 'salvata' : p.skipped ? 'scartata' : 'in attesa di conferma'})`);
+    const testo = [m.text, prop.length ? 'Proposte fatte: ' + prop.join('; ') : ''].filter(Boolean).join('\n');
+    if (testo) out.push({role:'assistant', content: testo});
+  });
+  // turni alternati, si parte sempre dall'utente
+  const pulito = [];
+  out.forEach(m => {
+    const ult = pulito[pulito.length - 1];
+    if (ult && ult.role === m.role) ult.content += '\n\n' + m.content; else pulito.push({...m});
+  });
+  while (pulito.length && pulito[0].role !== 'user') pulito.shift();
+  if (pulito.length && pulito[pulito.length - 1].role === 'user') pulito.pop();
+  return pulito;
+}
 let heroIdx = 0, adminTab = 'impostazioni', chatChannel = 'team';
 const can = p => isAdmin() || !profile || !profile.permessi || profile.permessi[p] !== false;
 const cache = {};           // tabella -> righe
@@ -645,7 +676,7 @@ async function viewAI(){
       <form id="ai-form" class="form-grid">
         <textarea class="field" id="ai-input" rows="3" placeholder="Es.: Registra il cliente Paola Serra, 349 1122334, interessata a un trilocale Veridia, vista oggi in ufficio. Ricordami di mandarle il capitolato entro venerdì.">${esc(aiPrefill)}</textarea>
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <span class="footnote" style="margin:0">${both ? 'Claude e ChatGPT insieme, risposte affiancate' : 'Motore: ' + ENGINES[eng].label} · chiavi solo su questo dispositivo</span>
+          <span class="footnote" style="margin:0">${both ? 'Claude e ChatGPT insieme, risposte affiancate' : 'Motore: ' + ENGINES[eng].label} · ricorda la conversazione · chiavi solo su questo dispositivo ${aiLog.length ? '· <a href="#" data-ai-nuova>nuova conversazione</a>' : ''}</span>
           <button class="btn" type="submit" ${aiBusy?'disabled':''}>${aiBusy?'Sto pensando...':'Invia'}</button>
         </div>
       </form>
@@ -675,7 +706,7 @@ function aiDrawerHtml(){
   if (!aiOpen || view === 'ai') return fab;
   return fab + `<div class="ai-drawer" role="dialog" aria-label="Galleria AI">
     <div class="ai-dhead"><div><div class="eyebrow">Galleria AI</div><span class="ai-dsub">${both ? 'Claude e ChatGPT' : (ENGINES[eng]||{}).label || ''} · nulla si salva senza conferma</span></div>
-      <button class="icon-btn" data-go="ai" title="Apri a pagina intera">⤢</button></div>
+      <div style="display:flex;gap:6px">${aiLog.length ? '<button class="icon-btn" data-ai-nuova title="Nuova conversazione">Nuova</button>' : ''}<button class="icon-btn" data-go="ai" title="Apri a pagina intera">⤢</button></div></div>
     ${!hasKey ? `<div class="ai-dbody"><p class="item-detail">Per usare l'assistente serve la chiave del motore scelto.</p><button class="btn small" data-go="ai">Collega</button></div>` : `
     <form id="ai-form-d" class="ai-dform">
       <textarea class="field" id="ai-input-d" rows="2" placeholder="Chiedi o detta: un cliente, una visita, una scadenza, una domanda sui dati...">${esc(aiPrefill)}</textarea>
@@ -697,13 +728,14 @@ Unità: ${u.length} totali (${u.filter(x=>x.stato==='Disponibile').length} dispo
 Scadenze aperte: ${(cache.deadlines||[]).filter(x=>x.stato==='Aperta').slice(0,12).map(x=>`${x.titolo} (${x.tipo}, ${x.scadenza})`).join(' | ') || 'nessuna registrata'}.`;
 }
 async function aiSend(text){
-  aiBusy = true; aiLog.unshift({role:'user', text}); render();
+  aiBusy = true; aiLog.unshift({role:'user', text}); aiSalva(); render();
   try{
     const sys = `Sei Galleria AI, l'assistente del gestionale di Galleria Immobiliare (Olbia). Rispondi SEMPRE in italiano, in modo asciutto.
 Se il messaggio contiene informazioni da registrare (clienti, unità, trattative, attività, appuntamenti/visite/riunioni, agenzie, fornitori), usa lo strumento proponi_registrazioni: l'utente confermerà a mano.
 Campi per tabella: deadlines(titolo, tipo[Contratto tecnico|Pagamento|Bolletta|Fattura|Adempimento|Altro], scadenza AAAA-MM-GG, importo, controparte, project_id, ricorrenza[Nessuna|Mensile|Bimestrale|Trimestrale|Semestrale|Annuale], note) · clients(nome, email, telefono, provenienza, stato[Nuovo|In contatto|In trattativa|Cliente|Chiuso], project_id, note) · units(nome, project_id OBBLIGATORIO, piano, tipologia, mq, prezzo, stato[Da verificare|Disponibile|Opzionata|Riservata|Venduta|Non in vendita], note) · deals(client_nome, unit_nome, stato[Proposta|Opzione|Preliminare|Rogito|Sfumata], importo, note) · tasks(titolo, project_id, scadenza AAAA-MM-GG, stato[Da fare|In corso|Completata], note) · events(titolo, tipo[Appuntamento|Visita|Riunione], inizio ISO8601, fine, luogo, project_id, note, verbale) · agencies(nome, referente, email, telefono, note) · suppliers(nome, categoria, referente, email, telefono, note).
 Per project_id usa SOLO gli id elencati nel contesto. Date/ora in ISO con fuso Europe/Rome. Oggi è ${new Date().toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}.
-Se è una domanda sui dati, rispondi col testo usando il contesto.`;
+Se è una domanda sui dati, rispondi col testo usando il contesto.
+Tieni conto di tutta la conversazione precedente: riferimenti come "lui", "quella", "come prima", "spostala a giovedì" si riferiscono a quanto detto nei messaggi precedenti. Non riproporre registrazioni già salvate.`;
     const schema = {type:'object', properties:{records:{type:'array', items:{type:'object', properties:{tabella:{type:'string'}, dati:{type:'object'}}, required:['tabella','dati']}}}, required:['records']};
     const userMsg = `${text}\n\n[Contesto]\n${aiDigest()}`;
     const engines = AI_ENGINE() === 'entrambi' ? ['chatgpt','claude'] : [AI_ENGINE()];
@@ -716,7 +748,7 @@ Se è una domanda sui dati, rispondi col testo usando il contesto.`;
         method:'POST',
         headers:{'content-type':'application/json','authorization':'Bearer ' + AI_KEY(ENG)},
         body: JSON.stringify({model: ENGINES[ENG].model, max_tokens: 1500,
-          messages:[{role:'system', content: sys},{role:'user', content: userMsg}],
+          messages:[{role:'system', content: sys}, ...aiStorico(ENG), {role:'user', content: userMsg}],
           tools:[{type:'function', function:{name:'proponi_registrazioni', description:'Proponi record da salvare nel gestionale; l\'utente conferma a mano.', parameters: schema}}]})
       });
       if (!res.ok) throw new Error(res.status === 401 ? 'Chiave API non valida.' : `Errore ${res.status}: ${(await res.text()).slice(0,160)}`);
@@ -733,7 +765,7 @@ Se è una domanda sui dati, rispondi col testo usando il contesto.`;
         method:'POST',
         headers:{'content-type':'application/json','x-api-key':AI_KEY(ENG),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
         body: JSON.stringify({model: ENGINES[ENG].model, max_tokens: 1500, system: sys,
-          messages:[{role:'user', content: userMsg}],
+          messages:[...aiStorico(ENG), {role:'user', content: userMsg}],
           tools:[{name:'proponi_registrazioni', description:'Proponi record da salvare nel gestionale; l\'utente conferma a mano.', input_schema: schema}]})
       });
       if (!res.ok) throw new Error(res.status === 401 ? 'Chiave API non valida.' : `Errore ${res.status}: ${(await res.text()).slice(0,160)}`);
@@ -753,7 +785,7 @@ Se è una domanda sui dati, rispondi col testo usando il contesto.`;
   } catch(e){
     aiLog.unshift({role:'ai', id: String(Date.now()), text: 'Non sono riuscita a completare la richiesta: ' + e.message, proposals:[]});
   }
-  aiBusy = false; aiPrefill = ''; render();
+  aiBusy = false; aiPrefill = ''; aiSalva(); render();
 }
 async function aiConfirm(msgId, idx){
   const m = aiLog.find(x => x.id === msgId); if (!m) return;
@@ -772,7 +804,7 @@ async function aiConfirm(msgId, idx){
   if (d.fine) d.fine = new Date(d.fine).toISOString();
   const {error} = await sb.from(pr.tabella).insert(d);
   if (error) return toast('Salvataggio non riuscito: ' + error.message, 1);
-  delete cache[pr.tabella]; pr.done = true; toast('Salvato'); render();
+  delete cache[pr.tabella]; pr.done = true; aiSalva(); toast('Salvato'); render();
 }
 
 /* ---------- Videosorveglianza ---------- */
@@ -841,6 +873,7 @@ function render(){
   ${aiDrawerHtml()}
   ${modal ? modalHtml() : ''}`;
   document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { if (b.dataset.go === 'ai') aiOpen = false; go(b.dataset.go); });
+  document.querySelectorAll('[data-ai-nuova]').forEach(b => b.onclick = aiNuova);
   const fab = $('ai-fab'); if (fab) fab.onclick = () => { aiOpen = !aiOpen; render(); if (aiOpen){ const t = $('ai-input-d'); if (t) t.focus(); } };
   const afd = $('ai-form-d'); if (afd){
     const ta = $('ai-input-d');
@@ -1799,10 +1832,11 @@ function bindContent(){
     const t = $('ai-input').value.trim(); if (!t || aiBusy) return;
     aiSend(t);
   };
+  document.querySelectorAll('[data-ai-nuova]').forEach(b => b.onclick = aiNuova);
   document.querySelectorAll('[data-ai-ok]').forEach(b => b.onclick = () => { const [id,i] = b.dataset.aiOk.split(':'); aiConfirm(id, Number(i)); });
   document.querySelectorAll('[data-ai-no]').forEach(b => b.onclick = () => {
     const [id,i] = b.dataset.aiNo.split(':');
-    const m = aiLog.find(x => x.id === id); if (m && m.proposals[i]) { m.proposals[i].skipped = true; render(); }
+    const m = aiLog.find(x => x.id === id); if (m && m.proposals[i]) { m.proposals[i].skipped = true; aiSalva(); render(); }
   });
   // Google (Posta e Drive)
   const gc = $('g-connect'); if (gc) gc.onclick = async () => {
