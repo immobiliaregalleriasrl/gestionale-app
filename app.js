@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '2 dicembre, ore 16:30';
+const APP_AGGIORNATO = '2 dicembre, ore 13:45';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
@@ -70,7 +70,7 @@ let realtimeTimer = null;
 const $ = (id) => document.getElementById(id);
 // colore della barra di stato del telefono allineato al tema
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
-  if (e.data && /vista=report/.test(String(e.data.vai || '')) && typeof go === 'function') go('report');
+  if (e.data && e.data.vai && typeof apriDaLink === 'function' && session) apriDaLink(String(e.data.vai));
 });
 function coloreBarra(){
   const m = document.querySelector('meta[name="theme-color"]'); if (!m) return;
@@ -80,7 +80,7 @@ function coloreBarra(){
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const eur = new Intl.NumberFormat('it-IT', {style:'currency', currency:'EUR', maximumFractionDigits:0});
 const fmtPrice = v => (v === null || v === undefined || v === '') ? '' : eur.format(Number(v));
-const fmtDate = s => s ? new Date(s).toLocaleDateString('it-IT', {day:'numeric', month:'short', year:'numeric'}) : '';
+const fmtDate = s => s ? new Date(s).toLocaleDateString('it-IT', {day:'numeric', month:'long', year:'numeric'}) : '';
 const fmtTime = s => s ? new Date(s).toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'}) : '';
 const isStaff = () => profile && ['amministratore','collaboratore'].includes(profile.ruolo);
 const isAdmin = () => profile && profile.ruolo === 'amministratore';
@@ -234,6 +234,7 @@ const MODULES = {
       {k:'tipo', l:'Tipo', type:'select', opts:['Appuntamento','Visita','Riunione']},
       {k:'inizio', l:'Inizio', type:'datetime-local', req:1, row:'fine'},
       {k:'fine', l:'Fine', type:'datetime-local'},
+      {k:'tutto_giorno', l:'Tutto il giorno', type:'check'},
       {k:'luogo', l:'Luogo'},
       {k:'project_id', l:'Residenza / progetto', type:'project'},
       {k:'note', l:'Note', type:'textarea'},
@@ -297,9 +298,10 @@ async function init(){
   if (!profile || !profile.attivo){ renderPending(); return; }
   await fetchTable('projects');
   startRealtime();
-  const vq = new URLSearchParams(location.search).get('vista');
-  if (vq === 'report' && isStaff()){ view = 'report'; history.replaceState(null, '', location.pathname); }
+  const linkIniziale = /[?&](vista|apri|giorno)=/.test(location.search) && isStaff() ? location.href : null;
+  if (linkIniziale) history.replaceState(null, '', location.pathname);
   render();
+  if (linkIniziale) apriDaLink(linkIniziale);
   if (isStaff()) aiCarica().then(() => { if (aiOpen || view === 'ai') render(); });
 }
 
@@ -1249,62 +1251,50 @@ async function viewCollection(k){
       </div>` + body;
   }
   if (k === 'events'){
-    await fetchTable('deadlines'); await fetchTable('suppliers');
-    const oggi = new Date();
-    const oggiS = oggi.getFullYear() + '-' + String(oggi.getMonth()+1).padStart(2,'0') + '-' + String(oggi.getDate()).padStart(2,'0');
+    await Promise.all([fetchTable('deadlines'), fetchTable('suppliers'), fetchTable('tasks')]);
+    const oggiS = giornoLocale(new Date());
     if (!calMese) calMese = oggiS.slice(0,7);
     if (!calGiorno) calGiorno = oggiS.startsWith(calMese) ? oggiS : calMese + '-01';
-    const chips = ['Tutti','Appuntamento','Visita','Riunione','Scadenza'];
-    let evs = evFilter === 'Scadenza' ? [] : list;
-    if (evFilter !== 'Tutti' && evFilter !== 'Scadenza') evs = evs.filter(x => (x.tipo || 'Appuntamento') === evFilter);
-    const ddl = (evFilter === 'Tutti' || evFilter === 'Scadenza')
-      ? (cache.deadlines||[]).filter(x =>
-          (filterProject === 'all' || x.project_id === filterProject) &&
-          (!search || JSON.stringify(x).toLowerCase().includes(search.toLowerCase())))
-      : [];
-    // un solo tessuto: eventi e scadenze, giorno per giorno
-    const perGiorno = {};
-    evs.forEach(x => { const d = String(x.inizio).slice(0,10); (perGiorno[d] = perGiorno[d] || []).push({t:'ev', x}); });
-    ddl.forEach(x => { if (x.stato === 'Aperta' || String(x.scadenza).slice(0,7) === calMese) (perGiorno[x.scadenza] = perGiorno[x.scadenza] || []).push({t:'dl', x}); });
+    const chips = ['Tutti','Appuntamento','Visita','Riunione','Scadenza','Attività'];
+    const perGiorno = calVoci(list);
     const [cy, cm] = calMese.split('-').map(Number);
     const nGiorni = new Date(cy, cm, 0).getDate();
     const w0 = (new Date(cy, cm - 1, 1).getDay() + 6) % 7; // lunedì = 0
-    const nomeMese = new Date(cy, cm - 1, 1).toLocaleDateString('it-IT', {month:'long', year:'numeric'});
+    const nomeMese = MESI[cm - 1] + ' ' + cy;
     let celle = '';
     for (let b = 0; b < w0; b++) celle += `<div class="cal-cell cal-fuori"></div>`;
     for (let d = 1; d <= nGiorni; d++){
       const ds = calMese + '-' + String(d).padStart(2,'0');
       const voci = perGiorno[ds] || [];
-      const pills = voci.slice(0, 3).map(v => v.t === 'ev'
-        ? `<span class="cal-pill ev">${String(v.x.inizio).length > 10 ? String(v.x.inizio).slice(11,16) + ' ' : ''}${esc(v.x.titolo)}</span>`
-        : `<span class="cal-pill dl ${dlLate(v.x) ? 'late' : v.x.stato !== 'Aperta' ? 'done' : ''}">${esc(v.x.titolo)}</span>`).join('')
+      const pills = voci.slice(0, 3).map(v => `<span class="cal-pill ${v.t} ${v.cls}">${v.ora ? v.ora + ' ' : ''}${esc(v.titolo)}</span>`).join('')
         + (voci.length > 3 ? `<span class="cal-more">+ ${voci.length - 3}</span>` : '');
-      celle += `<div class="cal-cell ${ds === oggiS ? 'cal-oggi' : ''} ${ds === calGiorno ? 'cal-sel' : ''}" data-calday="${ds}" role="button" tabindex="0">
-        <span class="cal-num">${d}</span>${pills}</div>`;
+      const tipi = [...new Set(voci.map(v => v.t + (v.cls === 'late' ? ' late' : '')))].slice(0, 3);
+      const dots = voci.length ? `<span class="cal-dots">${tipi.map(t => `<i class="cal-dot ${t}"></i>`).join('')}${voci.length > 1 ? `<b>${voci.length}</b>` : ''}</span>` : '';
+      celle += `<div class="cal-cell ${ds === oggiS ? 'cal-oggi' : ''} ${ds === calGiorno ? 'cal-sel' : ''} ${voci.length ? 'cal-pieno' : ''}" data-calday="${ds}" role="button" tabindex="0" aria-label="${esc(dataLunga(ds))}${voci.length ? ', ' + voci.length + ' voci' : ''}">
+        <span class="cal-num">${d}</span>${pills}${dots}</div>`;
     }
     const inRitardo = (cache.deadlines||[]).filter(dlLate)
       .filter(x => filterProject === 'all' || x.project_id === filterProject)
       .sort((a,b) => a.scadenza.localeCompare(b.scadenza));
     const delGiorno = perGiorno[calGiorno] || [];
-    const giornoLabel = new Date(calGiorno + 'T12:00:00').toLocaleDateString('it-IT', {weekday:'long', day:'numeric', month:'long'});
-    body = `<div class="tabs" style="margin-bottom:14px">${chips.map(c => `<button class="tab ${evFilter===c?'active':''}" data-evf="${c}">${c === 'Tutti' ? 'Tutto' : c === 'Appuntamento' ? 'Appuntamenti' : c === 'Visita' ? 'Visite' : c === 'Riunione' ? 'Riunioni' : 'Scadenze'}</button>`).join('')}</div>
+    const sync = await calStatoSync();
+    body = `<div class="tabs" style="margin-bottom:14px">${chips.map(c => `<button class="tab ${evFilter===c?'active':''}" data-evf="${c}">${c === 'Tutti' ? 'Tutto' : c === 'Appuntamento' ? 'Appuntamenti' : c === 'Visita' ? 'Visite' : c === 'Riunione' ? 'Riunioni' : c === 'Scadenza' ? 'Scadenze' : 'Attività'}</button>`).join('')}</div>
       <div class="cal-head">
         <button class="icon-btn" data-calnav="-1" aria-label="Mese precedente">←</button>
         <h3 class="cal-mese">${esc(nomeMese)}</h3>
         <button class="icon-btn" data-calnav="1" aria-label="Mese successivo">→</button>
         <button class="btn ghost small" data-calnav="0">Oggi</button>
       </div>
+      <div class="cal-sync ${sync.ok ? 'ok' : ''}">${esc(sync.testo)}</div>
       <div class="cal-dows">${['lun','mar','mer','gio','ven','sab','dom'].map(d2 => `<span>${d2}</span>`).join('')}</div>
       <div class="cal-grid">${celle}</div>
-      ${inRitardo.length ? `<div class="day-head" style="color:var(--danger)">In ritardo</div><div class="list">${inRitardo.map(dlItem).join('')}</div>` : ''}
-      <div class="day-head">${esc(giornoLabel)}</div>
-      ${delGiorno.length
-        ? `<div class="list">${delGiorno
-            .sort((a,b) => String(a.t === 'ev' ? a.x.inizio : a.x.scadenza + 'T08').localeCompare(String(b.t === 'ev' ? b.x.inizio : b.x.scadenza + 'T08')))
-            .map(v => v.t === 'ev' ? evItem(v.x) : dlItem(v.x)).join('')}</div>`
-        : `<div class="empty">Niente in programma questo giorno.</div>`}`;
-    return headrow('Agenda', 'Appuntamenti, riunioni e scadenze del gruppo - in un unico calendario.',
-      `<button class="btn" data-add="events">+ Appuntamento</button> <button class="btn secondary" data-add="deadlines">+ Scadenza</button>`)
+      <div class="cal-legenda"><span><i class="cal-dot ev"></i>Impegni</span><span><i class="cal-dot dl"></i>Scadenze</span><span><i class="cal-dot tk"></i>Attività</span><span><i class="cal-dot dl late"></i>In ritardo</span></div>
+      <div class="day-head cal-dayhead"><span>${esc(dataLunga(calGiorno))}</span>
+        <button class="btn small" data-add-giorno="${calGiorno}">+ Impegno</button></div>
+      ${delGiorno.length ? `<div class="list">${delGiorno.map(calRiga).join('')}</div>` : `<div class="empty">Niente in programma questo giorno.</div>`}
+      ${inRitardo.length ? `<div class="day-head" style="color:var(--danger)">Scadenze in ritardo</div><div class="list">${inRitardo.map(x => calRiga({t:'dl', cls:'late', x})).join('')}</div>` : ''}`;
+    return headrow('Agenda', 'Impegni, scadenze e attività - un unico calendario, allineato con Google Calendar.',
+      `<button class="btn" data-add-giorno="${calGiorno}">+ Impegno</button> <button class="btn secondary" data-add="deadlines">+ Scadenza</button>`)
     + `<div class="filters">
         <input id="search" class="field" placeholder="Cerca..." value="${esc(search)}" aria-label="Cerca">
         <select class="field" id="pfilter" style="max-width:230px"><option value="all">Tutti i progetti</option>
@@ -1323,6 +1313,91 @@ async function viewCollection(k){
         ${projects.map(p=>`<option value="${p.id}" ${filterProject===p.id?'selected':''}>${esc(p.nome)}</option>`).join('')}</select>` : ''}
     </div>` + body
   + (k==='units' && !isStaff() ? `<p class="footnote">Visualizzi le unità commercializzabili. Per informazioni su prezzi e condizioni contatta Galleria Immobiliare.</p>` : '');
+}
+
+/* ---------- Agenda: un solo tessuto di impegni, scadenze e attività ---------- */
+const giornoLocale = d => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth()+1).padStart(2,'0') + '-' + String(x.getDate()).padStart(2,'0'); };
+const dataLunga = ds => { const d = new Date(ds + 'T12:00:00'); const g = d.toLocaleDateString('it-IT', {weekday:'long'}); return g.charAt(0).toUpperCase() + g.slice(1) + ' ' + d.getDate() + ' ' + MESI[d.getMonth()] + ' ' + d.getFullYear(); };
+const oraLocale = iso => { const d = new Date(iso); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); };
+function calVoci(evList){
+  const okP = x => filterProject === 'all' || x.project_id === filterProject;
+  const okS = x => !search || JSON.stringify(x).toLowerCase().includes(search.toLowerCase());
+  const per = {}, add = (d, v) => (per[d] = per[d] || []).push(v);
+  const f = evFilter;
+  if (['Tutti','Appuntamento','Visita','Riunione'].includes(f))
+    (evList || cache.events || []).filter(x => okP(x) && okS(x) && (f === 'Tutti' || (x.tipo || 'Appuntamento') === f)).forEach(x => {
+      const d0 = giornoLocale(x.inizio), d1 = x.fine ? giornoLocale(x.fine) : d0;
+      for (let d = new Date(d0 + 'T12:00:00'), i = 0; giornoLocale(d) <= d1 && i < 31; d.setDate(d.getDate() + 1), i++)
+        add(giornoLocale(d), {t:'ev', cls:'', x, titolo:x.titolo, ora: x.tutto_giorno || giornoLocale(d) !== d0 ? '' : oraLocale(x.inizio), ord: x.tutto_giorno ? '00:00' : oraLocale(x.inizio)});
+    });
+  if (f === 'Tutti' || f === 'Scadenza')
+    (cache.deadlines || []).filter(x => okP(x) && okS(x) && (x.stato === 'Aperta' || String(x.scadenza).slice(0,7) === calMese))
+      .forEach(x => add(x.scadenza, {t:'dl', cls: dlLate(x) ? 'late' : x.stato !== 'Aperta' ? 'done' : '', x, titolo:x.titolo, ora:'', ord:'00:01'}));
+  if (f === 'Tutti' || f === 'Attività')
+    (cache.tasks || []).filter(x => x.scadenza && x.stato !== 'Completata' && okP(x) && okS(x))
+      .forEach(x => add(String(x.scadenza).slice(0,10), {t:'tk', cls: String(x.scadenza).slice(0,10) < giornoLocale(new Date()) ? 'late' : '', x, titolo:x.titolo, ora:'', ord:'00:02'}));
+  for (const d in per) per[d].sort((a,b) => a.ord.localeCompare(b.ord));
+  return per;
+}
+function calRiga(v){
+  const x = v.x;
+  if (v.t === 'ev'){
+    const quando = x.tutto_giorno ? 'Tutto il giorno' : oraLocale(x.inizio) + (x.fine ? ' - ' + oraLocale(x.fine) : '');
+    return `<div class="item cal-riga" data-edit="${x.id}" data-edit-k="events" role="button" tabindex="0">
+      <div class="cal-ora">${esc(quando)}</div><div class="item-main">
+      <div class="item-title">${esc(x.titolo)}</div>
+      <div class="item-detail">${[x.luogo, projName(x.project_id)].filter(Boolean).map(esc).join(' · ')}</div>
+      ${x.note ? `<div class="cal-note">${esc(String(x.note).slice(0, 220))}</div>` : ''}
+      <span class="tag">${esc(x.tipo || 'Appuntamento')}</span>${x.google_id ? '<span class="tag sage">Google Calendar</span>' : ''}</div></div>`;
+  }
+  if (v.t === 'dl') return `<div class="item cal-riga" data-edit="${x.id}" data-edit-k="deadlines" role="button" tabindex="0">
+      <div class="cal-ora">${v.cls === 'late' ? 'Scaduta il<br>' + esc(fmtDate(x.scadenza)) : 'Scadenza'}</div><div class="item-main">
+      <div class="item-title">${esc(x.titolo)}</div>
+      <div class="item-detail">${[x.tipo, x.importo ? eur.format(x.importo) : '', projName(x.project_id)].filter(Boolean).map(esc).join(' · ')}</div>
+      <span class="tag ${v.cls === 'late' ? 'danger' : v.cls === 'done' ? 'sage' : 'gold'}">${v.cls === 'late' ? 'In ritardo' : v.cls === 'done' ? esc(x.stato) : 'Aperta'}</span></div></div>`;
+  return `<div class="item cal-riga" data-edit="${x.id}" data-edit-k="tasks" role="button" tabindex="0">
+      <div class="cal-ora">Attività</div><div class="item-main">
+      <div class="item-title">${esc(x.titolo)}</div>
+      <div class="item-detail">${[x.stato, projName(x.project_id)].filter(Boolean).map(esc).join(' · ')}</div></div></div>`;
+}
+function apriNuovoImpegno(ds){
+  const oggi = giornoLocale(new Date());
+  let ora = '09:00';
+  if (ds === oggi){ const d = new Date(); d.setMinutes(0); d.setHours(d.getHours() + 1); ora = oraLocale(d); }
+  modal = {k:'events', id:null, proj: filterProject !== 'all' ? filterProject : null, preset:{inizio: ds + 'T' + ora, tipo:'Appuntamento'}};
+  render();
+}
+// apertura diretta di una voce (dalle notifiche): ?apri=tabella:id oppure ?vista=...
+const APRI_VISTA = {deadlines:'deadlines', events:'events', tasks:'tasks', clients:'clients', units:'units', deals:'deals', report:'report'};
+async function apriDaLink(url){
+  let q;
+  try { q = new URL(url, location.href).searchParams; } catch { return; }
+  const vista = q.get('vista'), apri = q.get('apri');
+  if (apri && /^[a-z]+:[0-9a-f-]{36}$/.test(apri)){
+    const [k, id] = apri.split(':');
+    if (!MODULES[k]) return;
+    if (APRI_VISTA[k]) go(APRI_VISTA[k]);
+    await fetchTable(MODULES[k].table);
+    for (const f of MODULES[k].fields) if (f.type === 'rel') await fetchTable(f.rel);
+    if (!(cache[MODULES[k].table] || []).some(r => r.id === id)) return toast('Questa voce non esiste più.', 1);
+    modal = {k, id}; render();
+  } else if (vista && /^[a-z]+$/.test(vista)) go(vista);
+  if (q.get('giorno')){ calGiorno = q.get('giorno'); calMese = calGiorno.slice(0,7); modal = {type:'giorno', d: calGiorno}; render(); }
+}
+let calSyncCache = null;
+async function calStatoSync(){
+  if (calSyncCache && Date.now() - calSyncCache.t < 60000) return calSyncCache.v;
+  let v = {ok:false, testo:'Sincronizzazione con Google Calendar non ancora attiva.'};
+  try {
+    const {data} = await sb.from('gos_impostazioni').select('valore,aggiornato').eq('nome','calendario_sync').maybeSingle();
+    if (data){
+      const min = (Date.now() - new Date(data.aggiornato).getTime()) / 60000;
+      v = min < 10 ? {ok:true, testo:`Allineato con Google Calendar - ultimo controllo alle ${oraLocale(data.aggiornato)}`}
+                   : {ok:false, testo:`Google Calendar: ultimo allineamento ${dataLunga(giornoLocale(data.aggiornato))} alle ${oraLocale(data.aggiornato)} - controlla il sincronizzatore.`};
+    }
+  } catch {}
+  calSyncCache = {t: Date.now(), v};
+  return v;
 }
 // ---------- Attivita': raggruppate per cantiere, scadenze in evidenza ----------
 const MESI = ['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
@@ -1634,6 +1709,17 @@ async function viewSettings(){
 
 /* ---------- Modale CRUD ---------- */
 function modalHtml(){
+  if (modal.type === 'giorno'){
+    const voci = calVoci()[modal.d] || [];
+    return `<div class="modal-back" id="backdrop"><div class="modal cal-foglio" role="dialog" aria-modal="true">
+      <div class="eyebrow">Agenda</div><h2 style="text-transform:none">${esc(dataLunga(modal.d))}</h2>
+      ${voci.length ? `<div class="list">${voci.map(calRiga).join('')}</div>` : '<div class="empty">Niente in programma questo giorno.</div>'}
+      <div class="form-actions" style="flex-wrap:wrap">
+        <button type="button" class="btn ghost" id="cancel">Chiudi</button>
+        <button type="button" class="btn secondary" data-add-dl-giorno="${modal.d}">+ Scadenza</button>
+        <button type="button" class="btn" data-add-giorno="${modal.d}">+ Impegno</button>
+      </div></div></div>`;
+  }
   if (modal.type === 'search'){
     return `<div class="modal-back" id="backdrop"><div class="modal" style="align-self:start;margin-top:8dvh">
       <input class="field" id="global-search" placeholder="Cerca in tutto il gestionale..." autocomplete="off">
@@ -1716,6 +1802,7 @@ function fieldHtml(f, x){
   else if (f.type === 'project'){ const pre = v || (modal && modal.proj) || ''; inner = `<select class="field" name="${f.k}" ${req}><option value="">Non specificato</option>${projects.map(p=>`<option value="${p.id}" ${pre===p.id?'selected':''}>${esc(p.nome)}</option>`).join('')}</select>`; }
   else if (f.type === 'rel'){ const rows = cache[f.rel] || []; inner = `<select class="field" name="${f.k}" ${req}><option value="">Non specificato</option>${rows.map(r=>`<option value="${r.id}" ${v===r.id?'selected':''}>${esc(r.nome || r.titolo)}</option>`).join('')}</select>`; }
   else if (f.type === 'textarea') inner = `<textarea class="field" name="${f.k}">${esc(v)}</textarea>`;
+  else if (f.type === 'check') return `<label class="check-row"><input type="checkbox" name="${f.k}" ${v === true || v === 'true' ? 'checked' : ''}> ${f.l}</label>`;
   else inner = `<input class="field" name="${f.k}" type="${f.type||'text'}" ${f.type==='number'?'step="any" min="0"':''} value="${esc(v)}" ${req} maxlength="300">`;
   return `<label>${f.l}${inner}</label>`;
 }
@@ -1731,6 +1818,19 @@ function bindModal(){
   if (!modal) return;
   const c = $('cancel'); if (c) c.onclick = () => { modal=null; pendingFile=null; render(); };
   const bd = $('backdrop'); if (bd) bd.onclick = e => { if (e.target.id==='backdrop'){ modal=null; pendingFile=null; render(); } };
+  if (modal.type === 'giorno'){
+    document.querySelectorAll('.modal [data-edit]').forEach(b => b.onclick = async () => {
+      const k = b.dataset.editK;
+      for (const f of MODULES[k].fields) if (f.type === 'rel') await fetchTable(f.rel);
+      modal = {k, id:b.dataset.edit}; render();
+    });
+    document.querySelectorAll('.modal [data-add-giorno]').forEach(b => b.onclick = () => apriNuovoImpegno(b.dataset.addGiorno));
+    document.querySelectorAll('.modal [data-add-dl-giorno]').forEach(async b => b.onclick = async () => {
+      await fetchTable('suppliers');
+      modal = {k:'deadlines', id:null, preset:{scadenza: b.dataset.addDlGiorno}}; render();
+    });
+    return;
+  }
   if (modal.type === 'unit'){
     document.querySelectorAll('.modal [data-edit]').forEach(b => b.onclick = async () => {
       modal = {k:'units', id:b.dataset.edit}; render();
@@ -1778,6 +1878,8 @@ function bindModal(){
       let val = String(v).trim();
       obj[k] = val === '' ? null : val;
     }
+    if (modal.k && MODULES[modal.k])
+      for (const fd of MODULES[modal.k].fields) if (fd.type === 'check') obj[fd.k] = f.has(fd.k);
     // normalizza numerici, date e testo non-null
     for (const k of ['mq','prezzo','importo']) if (k in obj && obj[k] !== null) obj[k] = Number(String(obj[k]).replace(',','.'));
     if (modal.k && MODULES[modal.k])
@@ -1822,7 +1924,12 @@ function bindContent(){
     }
     rerenderContent();
   });
-  document.querySelectorAll('[data-calday]').forEach(c => c.onclick = () => { calGiorno = c.dataset.calday; rerenderContent(); });
+  document.querySelectorAll('[data-calday]').forEach(c => {
+    c.onclick = () => { calGiorno = c.dataset.calday; modal = {type:'giorno', d: calGiorno}; render(); };
+    c.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); c.click(); } };
+  });
+  document.querySelectorAll('.content [data-add-giorno]').forEach(b => b.onclick = () => apriNuovoImpegno(b.dataset.addGiorno));
+  document.querySelectorAll('.cal-riga').forEach(el => el.onkeydown = e => { if (e.key === 'Enter') el.click(); });
   document.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { adminTab = b.dataset.atab; rerenderContent(); });
   document.querySelectorAll('[data-chan]').forEach(b => b.onclick = () => { chatChannel = b.dataset.chan; rerenderContent(); });
   const cs = $('chat-scroll'); if (cs) cs.scrollTop = cs.scrollHeight;
@@ -1884,6 +1991,7 @@ function bindContent(){
   document.querySelectorAll('[data-dlpay]').forEach(b => b.onclick = async () => {
     const x = (cache.deadlines||[]).find(a => a.id === b.dataset.dlpay); if (!x) return;
     const nuovo = x.stato === 'Aperta' ? 'Saldata' : 'Aperta';
+    if (!confirm(nuovo === 'Saldata' ? `Segnare come fatta "${x.titolo}"?` : `Riaprire "${x.titolo}"?`)) return;
     const {error} = await sb.from('deadlines').update({stato: nuovo}).eq('id', x.id);
     if (error) return toast(error.message, 1);
     if (nuovo === 'Saldata' && DL_MESI[x.ricorrenza]){

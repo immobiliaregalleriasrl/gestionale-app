@@ -1,5 +1,5 @@
 // Galleria OS - service worker: cache dei soli file statici (mai i dati)
-const CACHE = 'gos-static-v39';
+const CACHE = 'gos-static-v40';
 const ASSETS = ['./','index.html','style.css','fonts.css','app.js','config.js','vendor/supabase.js','vendor/three-bundle.js','gemello.js','dati-cad.js','assets/logo.png','assets/mark.png','assets/icon.png','assets/pianta-veridia.png','assets/pianta-gwp.png','manifest.webmanifest',
   'assets/fonts/eb-garamond-latin-400-normal.woff2','assets/fonts/eb-garamond-latin-500-normal.woff2','assets/fonts/eb-garamond-latin-400-italic.woff2',
   'assets/fonts/geist-sans-latin-300-normal.woff2','assets/fonts/geist-sans-latin-400-normal.woff2','assets/fonts/geist-sans-latin-500-normal.woff2','assets/fonts/geist-sans-latin-600-normal.woff2',
@@ -14,7 +14,7 @@ self.addEventListener('push', e => {
   let d = { title: 'Galleria OS', body: '' };
   try { d = e.data.json(); } catch { if (e.data) d.body = e.data.text(); }
   e.waitUntil(self.registration.showNotification(d.title || 'Galleria OS', {
-    body: d.body || '', icon: 'assets/icon.png', badge: 'assets/icon.png', data: { url: d.url || './' }
+    body: d.body || '', icon: 'assets/icon.png', badge: 'assets/icon.png', tag: d.tag || undefined, data: { url: d.url || './' }
   }));
 });
 self.addEventListener('notificationclick', e => {
