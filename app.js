@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '2 dicembre, ore 13:50';
+const APP_AGGIORNATO = '2 dicembre, ore 16:30';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
@@ -69,6 +69,9 @@ let realtimeTimer = null;
 /* ---------- Utility ---------- */
 const $ = (id) => document.getElementById(id);
 // colore della barra di stato del telefono allineato al tema
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
+  if (e.data && /vista=report/.test(String(e.data.vai || '')) && typeof go === 'function') go('report');
+});
 function coloreBarra(){
   const m = document.querySelector('meta[name="theme-color"]'); if (!m) return;
   const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg2').trim();
@@ -294,6 +297,8 @@ async function init(){
   if (!profile || !profile.attivo){ renderPending(); return; }
   await fetchTable('projects');
   startRealtime();
+  const vq = new URLSearchParams(location.search).get('vista');
+  if (vq === 'report' && isStaff()){ view = 'report'; history.replaceState(null, '', location.pathname); }
   render();
   if (isStaff()) aiCarica().then(() => { if (aiOpen || view === 'ai') render(); });
 }
@@ -395,6 +400,7 @@ function navItems(){
     ['events','Agenda','calendar'],
     ['tasks','Attività','check'],
     ['documents','Documenti','file'],
+    ['report','Registro','clock'],
     ['agencies','Agenzie','landmark'],
     ['suppliers','Fornitori','truck'],
     ['cams','Videosorveglianza','camera'],
@@ -404,7 +410,7 @@ function navItems(){
     // sezioni spente finché non sono operative: niente voci inutili nel menu
     if (k === 'cams') return isStaff() && can('videosorveglianza') && !!CFG.CAMS_ENABLED;      // in attesa dell'hardware in cantiere
     if (k === 'posta') return isStaff() && !!CFG.GOOGLE_CLIENT_ID;                             // in attesa della configurazione Google
-    if (['events','tasks','agencies','suppliers','deadlines'].includes(k)) return isStaff();
+    if (['events','tasks','agencies','suppliers','deadlines','report'].includes(k)) return isStaff();
     return true;
   });
 }
@@ -714,7 +720,7 @@ function aiLogHtml(log){
          ${(m.proposals||[]).map((pr,i) => `<div class="ai-prop"><div class="item-main">
             <div class="item-title">${esc(propTitle(pr))}</div>
             <div class="item-detail">${esc(propDetail(pr))}</div>
-            <span class="tag gold">${esc(MODULES[pr.tabella] ? MODULES[pr.tabella].title : pr.tabella)}</span></div>
+            <span class="tag gold">${pr.azione === 'modifica' ? 'Correzione · ' : ''}${esc(MODULES[pr.tabella] ? MODULES[pr.tabella].title : pr.tabella)}</span></div>
             <div class="ai-prop-act">${pr.done ? '<span class="tag sage">Salvato</span>' : pr.skipped ? '<span class="tag">Scartato</span>' :
             `<button class="btn small" data-ai-ok="${m.id}:${i}">Conferma</button>
              <button class="icon-btn" data-ai-no="${m.id}:${i}">Scarta</button>`}</div></div>`).join('')}
@@ -738,7 +744,7 @@ function aiDrawerHtml(){
     <div class="ai-dbody">${aiLog.length ? aiLogHtml(aiLog.slice(0, 8)) : `<p class="item-detail">Scrivi come parleresti a una collega: "Ho visto oggi i Rossi per un bilocale Veridia, richiamali giovedì".</p>`}</div>`}
   </div>`;
 }
-const propTitle = pr => pr.dati && (pr.dati.nome || pr.dati.titolo) || 'Nuovo elemento';
+const propTitle = pr => pr.azione === 'modifica' ? 'Modifica: ' + (pr.riferimento || (pr.dati && (pr.dati.nome || pr.dati.titolo)) || 'elemento esistente') : (pr.dati && (pr.dati.nome || pr.dati.titolo) || 'Nuovo elemento');
 function propDetail(pr){
   const d = pr.dati || {};
   return Object.entries(d).filter(([k,v]) => v && !['nome','titolo'].includes(k)).map(([k,v]) => `${k}: ${v}`).join(' · ').slice(0, 180);
@@ -840,8 +846,15 @@ async function aiConfirm(msgId, idx){
   }
   if (d.inizio) d.inizio = new Date(d.inizio).toISOString();
   if (d.fine) d.fine = new Date(d.fine).toISOString();
-  const {error} = await sb.from(pr.tabella).insert(d);
-  if (error) return toast('Salvataggio non riuscito: ' + error.message, 1);
+  if (pr.azione === 'modifica'){
+    if (!pr.id) return toast('Manca il riferimento al record da correggere.', 1);
+    const {data: agg, error} = await sb.from(pr.tabella).update(d).eq('id', pr.id).select('id');
+    if (error) return toast('Correzione non riuscita: ' + error.message, 1);
+    if (!agg || !agg.length) return toast('Record non trovato o non modificabile.', 1);
+  } else {
+    const {error} = await sb.from(pr.tabella).insert(d);
+    if (error) return toast('Salvataggio non riuscito: ' + error.message, 1);
+  }
   delete cache[pr.tabella]; pr.done = true; aiSalva(); aiAggiornaProposte(m); toast('Salvato'); render();
 }
 
@@ -860,6 +873,47 @@ async function viewCams(){
   <p class="footnote">Architettura prevista: telecamere → gateway (MediaMTX + motore di visione) → eventi in questo database. Privacy: nessun riconoscimento facciale; conteggi aggregati di mezzi e consegne.</p>`;
 }
 
+/* ---------- Registro: report delle 18:30 e operazioni in diretta ---------- */
+const REG_TAB = {projects:'Progetti', units:'Unità', clients:'Clienti', deals:'Trattative', tasks:'Attività', events:'Agenda',
+  deadlines:'Scadenzario', agencies:'Agenzie', suppliers:'Fornitori', incarichi:'Incarichi', avanzamenti:'Avanzamento lavori', documents:'Documenti'};
+const REG_VERBO = {insert:'ha creato', update:'ha modificato', delete:'ha eliminato'};
+let regGiorno = '';
+function regDettaglio(o){
+  if (o.azione !== 'update' || !o.modifiche) return '';
+  return Object.entries(o.modifiche).slice(0, 4).map(([k, v]) => {
+    const f = x => x === null || x === undefined || x === '' ? 'vuoto' : String(typeof x === 'object' ? JSON.stringify(x) : x).slice(0, 40);
+    return `${k}: ${f(v && v.prima)} → ${f(v && v.dopo)}`;
+  }).join(' · ');
+}
+async function viewReport(){
+  const oggiS = new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Rome'});
+  if (!regGiorno) regGiorno = oggiS;
+  const da = new Date(regGiorno + 'T00:00:00'); const a = new Date(da.getTime() + 864e5);
+  const [ops, reps, ppl] = await Promise.all([
+    sb.from('registro_operazioni').select('*').gte('ts', da.toISOString()).lt('ts', a.toISOString()).order('ts', {ascending:false}).limit(500),
+    sb.from('report_giornalieri').select('*').order('data', {ascending:false}).limit(14),
+    sb.from('profiles').select('id,nome,email'),
+  ]);
+  if (ops.error) return headrow('Registro', 'Tutte le operazioni del gestionale.')
+    + `<div class="notice">Il registro non è ancora attivo: manca un Run in Supabase (file registro-report.sql).</div>`;
+  const chi = id => { const p = (ppl.data||[]).find(x => x.id === id); return p ? (p.nome || p.email) : 'Sistema'; };
+  const lista = ops.data || [];
+  const rep = (reps.data || []).find(r => r.data === regGiorno);
+  const etich = new Date(regGiorno + 'T12:00:00').toLocaleDateString('it-IT', {weekday:'long', day:'numeric', month:'long'});
+  const giorni = [...new Set([oggiS, ...(reps.data||[]).map(r => r.data)])].slice(0, 10);
+  return headrow('Registro', 'Ogni operazione fatta nel gestionale, da chiunque. Il report arriva ogni sera alle 18:30.')
+  + `<div class="tabs">${giorni.map(g => `<button class="tab ${g === regGiorno ? 'active' : ''}" data-regday="${g}">${g === oggiS ? 'Oggi' : new Date(g + 'T12:00:00').toLocaleDateString('it-IT', {day:'numeric', month:'long'})}</button>`).join('')}</div>`
+  + (rep ? `<div class="panel" style="border-left:3px solid var(--gold)"><div class="eyebrow">Report delle 18:30</div>
+      <h3 style="margin:6px 0 4px">${esc(rep.titolo)}</h3><p style="margin:0;white-space:pre-wrap;color:var(--ink2)">${esc(rep.testo)}</p></div>`
+    : regGiorno === oggiS ? `<p class="footnote" style="margin:0 0 12px">Il report di oggi arriva alle 18:30. Qui sotto le operazioni in diretta.</p>` : '')
+  + `<div class="day-head" style="text-transform:capitalize">${esc(etich)} · ${lista.length} operazioni</div>`
+  + (lista.length ? `<div class="list">${lista.map(o => `<div class="item"><div class="item-main">
+      <div class="item-title">${esc(chi(o.user_id))} ${REG_VERBO[o.azione] || o.azione} ${o.titolo ? `«${esc(o.titolo)}»` : ''}</div>
+      <div class="item-detail">${new Date(o.ts).toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})} · ${esc(REG_TAB[o.tabella] || o.tabella)}${regDettaglio(o) ? ' · ' + esc(regDettaglio(o)) : ''}</div>
+    </div></div>`).join('')}</div>`
+    : `<div class="empty">Nessuna operazione registrata in questo giorno.</div>`);
+}
+
 /* ---------- Vista "Altro" (menu completo, mobile) ---------- */
 async function viewMore(){
   const items = navItems().filter(([k]) => !k.startsWith('_sep'));
@@ -875,8 +929,8 @@ async function viewMore(){
 
 /* ---------- Render principale ---------- */
 function render(){
-  const titles = {home:'Home', projects:'Progetti', documents:'Documenti', admin:'Amministrazione', more:'Workspace', project:'Progetto', ai:'Galleria AI', cams:'Videosorveglianza', chat:'Messaggi', posta:'Posta'};
-  const VIEWS = {home, projects:viewProjects, documents:viewDocuments, admin:viewAdmin, more:viewMore, project:viewProject, ai:viewAI, cams:viewCams, chat:viewChat, posta:viewPosta};
+  const titles = {home:'Home', projects:'Progetti', documents:'Documenti', admin:'Amministrazione', more:'Workspace', project:'Progetto', ai:'Galleria AI', cams:'Videosorveglianza', chat:'Messaggi', posta:'Posta', report:'Registro'};
+  const VIEWS = {home, projects:viewProjects, documents:viewDocuments, admin:viewAdmin, more:viewMore, project:viewProject, ai:viewAI, cams:viewCams, chat:viewChat, posta:viewPosta, report:viewReport};
   const body = VIEWS[view] ? VIEWS[view] : () => viewCollection(view);
   const openTasksN = (cache.tasks||[]).filter(x => x.stato !== 'Completata' && x.scadenza && x.scadenza < new Date().toISOString().slice(0,10)).length
     + (cache.deadlines||[]).filter(dlLate).length;
@@ -1849,6 +1903,7 @@ function bindContent(){
     if (error) return toast(error.message, 1);
     delete cache.tasks; render();
   });
+  document.querySelectorAll('[data-regday]').forEach(b => b.onclick = () => { regGiorno = b.dataset.regday; rerenderContent(); });
   document.querySelectorAll('[data-tkv]').forEach(b => b.onclick = () => { taskVista = b.dataset.tkv; rerenderContent(); });
   document.querySelectorAll('.tk-body[data-edit]').forEach(el => el.onkeydown = e => { if (e.key === 'Enter') el.click(); });
   const s = $('search'); if (s) s.oninput = () => { search = s.value; rerenderContent(); };
@@ -1969,7 +2024,7 @@ function rerenderContent(){
   rerenderTimer = setTimeout(async () => {
     const caret = $('search') ? $('search').selectionStart : null;
     const chatDraft = $('chat-input') ? {v: $('chat-input').value, f: document.activeElement === $('chat-input')} : null;
-    const fns = {home, projects:viewProjects, documents:viewDocuments, admin:viewAdmin, more:viewMore, project:viewProject, ai:viewAI, cams:viewCams, chat:viewChat, posta:viewPosta};
+    const fns = {home, projects:viewProjects, documents:viewDocuments, admin:viewAdmin, more:viewMore, project:viewProject, ai:viewAI, cams:viewCams, chat:viewChat, posta:viewPosta, report:viewReport};
     const html = await (fns[view] ? fns[view]() : viewCollection(view));
     const c = $('content'); if (!c) return;
     c.innerHTML = html; bindContent();
