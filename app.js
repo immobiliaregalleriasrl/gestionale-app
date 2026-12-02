@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '2 dicembre, ore 13:20';
+const APP_AGGIORNATO = '2 dicembre, ore 13:50';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
@@ -17,6 +17,18 @@ let calMese = '', calGiorno = ''; // mese e giorno selezionati del calendario
 let taskVista = 'aperte'; // aperte | completate | tutte
 let aiLog = (() => { try { return JSON.parse(localStorage.getItem('gos-ai-log') || '[]'); } catch { return []; } })();
 let aiBusy = false, aiPrefill = '', aiOpen = false;
+let aiServer = null; // true: l'IA vive nel gestionale (chiave nei Secrets, memoria nel database)
+async function aiCarica(){
+  if (!session || !sb) return;
+  const {data, error} = await sb.from('ai_messaggi').select('*').eq('archiviata', false).order('created_at', {ascending:false}).limit(60);
+  if (error){ aiServer = false; return; }
+  aiServer = true;
+  aiLog = (data || []).map(r => ({role: r.ruolo === 'ai' ? 'ai' : 'user', id: r.id, engine: r.motore, text: r.testo, proposals: r.proposte || []}));
+  aiSalva();
+}
+async function aiAggiornaProposte(m){
+  if (aiServer && m && /^[0-9a-f-]{36}$/.test(String(m.id))) await sb.from('ai_messaggi').update({proposte: m.proposals}).eq('id', m.id);
+}
 function aiSalva(){
   try { localStorage.setItem('gos-ai-log', JSON.stringify(aiLog.slice(0, 80))); } catch {}
 }
@@ -25,6 +37,7 @@ function aiNuova(e){
   if (e) e.preventDefault();
   if (!confirm('Iniziare una nuova conversazione? Quella attuale viene archiviata e l\'IA non la terrà più presente.')) return;
   try { const arch = JSON.parse(localStorage.getItem('gos-ai-archivio') || '[]'); arch.unshift({data: new Date().toISOString(), log: aiLog}); localStorage.setItem('gos-ai-archivio', JSON.stringify(arch.slice(0, 20))); } catch {}
+  if (aiServer) sb.from('ai_messaggi').update({archiviata:true}).eq('archiviata', false).then(() => {});
   aiLog = []; aiSalva(); render();
 }
 function aiStorico(ENG){
@@ -282,6 +295,7 @@ async function init(){
   await fetchTable('projects');
   startRealtime();
   render();
+  if (isStaff()) aiCarica().then(() => { if (aiOpen || view === 'ai') render(); });
 }
 
 /* ---------- Realtime ---------- */
@@ -294,6 +308,7 @@ function startRealtime(){
       delete cache[t];
       clearTimeout(realtimeTimer);
       realtimeTimer = setTimeout(async () => {
+        if (t === 'ai_messaggi'){ await aiCarica(); if (aiOpen || view === 'ai') render(); return; }
         if (t === 'projects') await fetchTable('projects');
         if (t === 'profiles' && session){
           const {data} = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
@@ -660,8 +675,9 @@ const AI_KEY = (e) => LS(ENGINES[e || AI_ENGINE()].ls);
 const AI_MODEL = () => ENGINES[AI_ENGINE()].model;
 async function viewAI(){
   await Promise.all(['units','clients','deals','tasks','events','deadlines','suppliers'].map(t => fetchTable(t)));
-  const eng = AI_ENGINE(), both = eng === 'entrambi';
-  const hasKey = both ? !!(AI_KEY('claude') && AI_KEY('chatgpt')) : !!AI_KEY(eng);
+  if (aiServer === null) await aiCarica();
+  const eng = aiServer ? 'claude' : AI_ENGINE(), both = !aiServer && eng === 'entrambi';
+  const hasKey = aiServer || (both ? !!(AI_KEY('claude') && AI_KEY('chatgpt')) : !!AI_KEY(eng));
   const engTabs = `<div class="tabs" style="margin:0 0 16px">${Object.entries(ENGINES).map(([k,e]) =>
     `<button class="tab ${eng===k?'active':''}" data-engine="${k}">${e.label}${AI_KEY(k)?' ✓':''}</button>`).join('')}
     <button class="tab ${both?'active':''}" data-engine="entrambi">Entrambi</button></div>`;
@@ -672,7 +688,7 @@ async function viewAI(){
        Manca${!AI_KEY('claude') && !AI_KEY('chatgpt') ? 'no' : ''}: ${[!AI_KEY('claude') && 'Claude', !AI_KEY('chatgpt') && 'ChatGPT'].filter(Boolean).join(' e ')}.
        Collegale dalle linguette qui sopra.</div>`;
   return headrow('Galleria AI', 'Scrivi in linguaggio naturale: il sistema risponde e smista. Nulla viene salvato senza la tua conferma.')
-  + engTabs
+  + (aiServer ? '' : engTabs)
   + (!hasKey ? `<div class="panel"><h3>Collega ${(ENGINES[eng]||{}).label || ''}</h3>
       <p class="item-detail" style="margin:4px 0 12px">Serve una chiave API (${ENGINES[eng].hint}). Si paga solo l'uso effettivo, pochi centesimi a richiesta. La chiave resta salvata solo su questo dispositivo.</p>
       <div class="form-grid" style="max-width:480px">
@@ -683,7 +699,7 @@ async function viewAI(){
       <form id="ai-form" class="form-grid">
         <textarea class="field" id="ai-input" rows="3" placeholder="Es.: Registra il cliente Paola Serra, 349 1122334, interessata a un trilocale Veridia, vista oggi in ufficio. Ricordami di mandarle il capitolato entro venerdì.">${esc(aiPrefill)}</textarea>
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <span class="footnote" style="margin:0">${both ? 'Claude e ChatGPT insieme, risposte affiancate' : 'Motore: ' + ENGINES[eng].label} · ricorda la conversazione · chiavi solo su questo dispositivo ${aiLog.length ? '· <a href="#" data-ai-nuova>nuova conversazione</a>' : ''}</span>
+          <span class="footnote" style="margin:0">${aiServer ? 'Claude, nel gestionale · stessa conversazione su telefono e computer' : both ? 'Claude e ChatGPT insieme, risposte affiancate' : 'Motore: ' + ENGINES[eng].label} · ricorda la conversazione · chiavi solo su questo dispositivo ${aiLog.length ? '· <a href="#" data-ai-nuova>nuova conversazione</a>' : ''}</span>
           <button class="btn" type="submit" ${aiBusy?'disabled':''}>${aiBusy?'Sto pensando...':'Invia'}</button>
         </div>
       </form>
@@ -707,12 +723,12 @@ function aiLogHtml(log){
 // pallina dell'IA: sempre a portata, su ogni pagina
 function aiDrawerHtml(){
   if (!(isStaff() && can('ai'))) return '';
-  const eng = AI_ENGINE(), both = eng === 'entrambi';
-  const hasKey = both ? !!(AI_KEY('claude') && AI_KEY('chatgpt')) : !!AI_KEY(eng);
+  const eng = aiServer ? 'claude' : AI_ENGINE(), both = !aiServer && eng === 'entrambi';
+  const hasKey = aiServer || (both ? !!(AI_KEY('claude') && AI_KEY('chatgpt')) : !!AI_KEY(eng));
   const fab = view === 'ai' ? '' : `<button class="ai-fab ${aiOpen ? 'open' : ''} ${aiBusy ? 'busy' : ''}" id="ai-fab" aria-label="${aiOpen ? 'Chiudi' : 'Apri'} Galleria AI">${aiOpen ? '×' : ic('sparkle', 22)}</button>`;
   if (!aiOpen || view === 'ai') return fab;
   return fab + `<div class="ai-drawer" role="dialog" aria-label="Galleria AI">
-    <div class="ai-dhead"><div><div class="eyebrow">Galleria AI</div><span class="ai-dsub">${both ? 'Claude e ChatGPT' : (ENGINES[eng]||{}).label || ''} · nulla si salva senza conferma</span></div>
+    <div class="ai-dhead"><div><div class="eyebrow">Galleria AI</div><span class="ai-dsub">${aiServer ? 'Nel gestionale · stessa conversazione su ogni dispositivo' : (both ? 'Claude e ChatGPT' : (ENGINES[eng]||{}).label || '')} · nulla si salva senza conferma</span></div>
       <div style="display:flex;gap:6px">${aiLog.length ? '<button class="icon-btn" data-ai-nuova title="Nuova conversazione">Nuova</button>' : ''}<button class="icon-btn" data-go="ai" title="Apri a pagina intera">⤢</button></div></div>
     ${!hasKey ? `<div class="ai-dbody"><p class="item-detail">Per usare l'assistente serve la chiave del motore scelto.</p><button class="btn small" data-go="ai">Collega</button></div>` : `
     <form id="ai-form-d" class="ai-dform">
@@ -735,6 +751,21 @@ Unità: ${u.length} totali (${u.filter(x=>x.stato==='Disponibile').length} dispo
 Scadenze aperte: ${(cache.deadlines||[]).filter(x=>x.stato==='Aperta').slice(0,12).map(x=>`${x.titolo} (${x.tipo}, ${x.scadenza})`).join(' | ') || 'nessuna registrata'}.`;
 }
 async function aiSend(text){
+  if (aiServer === null) await aiCarica();
+  if (aiServer){
+    aiBusy = true; aiLog.unshift({role:'user', id:'in-invio', text}); render();
+    try{
+      const r = await fetch(CFG.SUPABASE_URL + '/functions/v1/ia', {method:'POST',
+        headers:{'content-type':'application/json', authorization:'Bearer ' + session.access_token, apikey: CFG.SUPABASE_ANON_KEY},
+        body: JSON.stringify({testo: text})});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.errore) throw new Error(j.errore || ('errore ' + r.status));
+      await aiCarica();
+    }catch(e){
+      aiLog.unshift({role:'ai', id:'err' + Date.now(), text:'Richiesta non riuscita: ' + e.message, proposals:[]});
+    }
+    aiBusy = false; aiPrefill = ''; render(); return;
+  }
   aiBusy = true; aiLog.unshift({role:'user', text}); aiSalva(); render();
   try{
     const sys = `Sei Galleria AI, l'assistente del gestionale di Galleria Immobiliare (Olbia). Rispondi SEMPRE in italiano, in modo asciutto.
@@ -811,7 +842,7 @@ async function aiConfirm(msgId, idx){
   if (d.fine) d.fine = new Date(d.fine).toISOString();
   const {error} = await sb.from(pr.tabella).insert(d);
   if (error) return toast('Salvataggio non riuscito: ' + error.message, 1);
-  delete cache[pr.tabella]; pr.done = true; aiSalva(); toast('Salvato'); render();
+  delete cache[pr.tabella]; pr.done = true; aiSalva(); aiAggiornaProposte(m); toast('Salvato'); render();
 }
 
 /* ---------- Videosorveglianza ---------- */
@@ -881,7 +912,7 @@ function render(){
   ${modal ? modalHtml() : ''}`;
   document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { if (b.dataset.go === 'ai') aiOpen = false; go(b.dataset.go); });
   document.querySelectorAll('[data-ai-nuova]').forEach(b => b.onclick = aiNuova);
-  const fab = $('ai-fab'); if (fab) fab.onclick = () => { aiOpen = !aiOpen; render(); if (aiOpen){ const t = $('ai-input-d'); if (t) t.focus(); } };
+  const fab = $('ai-fab'); if (fab) fab.onclick = () => { aiOpen = !aiOpen; if (aiOpen) aiCarica().then(() => { if (aiOpen) render(); }); render(); if (aiOpen){ const t = $('ai-input-d'); if (t) t.focus(); } };
   const afd = $('ai-form-d'); if (afd){
     const ta = $('ai-input-d');
     ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); afd.requestSubmit(); } };
@@ -1843,7 +1874,7 @@ function bindContent(){
   document.querySelectorAll('[data-ai-ok]').forEach(b => b.onclick = () => { const [id,i] = b.dataset.aiOk.split(':'); aiConfirm(id, Number(i)); });
   document.querySelectorAll('[data-ai-no]').forEach(b => b.onclick = () => {
     const [id,i] = b.dataset.aiNo.split(':');
-    const m = aiLog.find(x => x.id === id); if (m && m.proposals[i]) { m.proposals[i].skipped = true; aiSalva(); render(); }
+    const m = aiLog.find(x => x.id === id); if (m && m.proposals[i]) { m.proposals[i].skipped = true; aiSalva(); aiAggiornaProposte(m); render(); }
   });
   // Google (Posta e Drive)
   const gc = $('g-connect'); if (gc) gc.onclick = async () => {
