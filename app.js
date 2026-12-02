@@ -4,7 +4,7 @@
    Produzione: Supabase Auth + RLS. Nessun dato salvato in locale.
    ============================================================ */
 
-const APP_AGGIORNATO = '2 dicembre, ore 12:50';
+const APP_AGGIORNATO = '2 dicembre, ore 13:20';
 const CFG = window.GOS_CONFIG || {};
 const configured = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes('__');
 const sb = configured ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
@@ -55,6 +55,12 @@ let realtimeTimer = null;
 
 /* ---------- Utility ---------- */
 const $ = (id) => document.getElementById(id);
+// colore della barra di stato del telefono allineato al tema
+function coloreBarra(){
+  const m = document.querySelector('meta[name="theme-color"]'); if (!m) return;
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg2').trim();
+  if (bg) m.setAttribute('content', bg);
+}
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const eur = new Intl.NumberFormat('it-IT', {style:'currency', currency:'EUR', maximumFractionDigits:0});
 const fmtPrice = v => (v === null || v === undefined || v === '') ? '' : eur.format(Number(v));
@@ -250,6 +256,7 @@ const projName = id => (projects.find(p => p.id === id) || {}).nome || '';
 async function boot(){
   const saved = localStorage.getItem('gos-theme');
   if (saved) document.documentElement.dataset.theme = saved;
+  coloreBarra();
   if (!configured){
     document.getElementById('app').innerHTML =
       `<div class="auth-wrap"><div class="auth-card"><h1>Galleria OS</h1>
@@ -1874,7 +1881,7 @@ function bindContent(){
     render(); toast('Ruolo aggiornato');
   });
   document.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => {
-    document.documentElement.dataset.theme = b.dataset.themeSet;
+    document.documentElement.dataset.theme = b.dataset.themeSet; coloreBarra();
     try{ localStorage.setItem('gos-theme', b.dataset.themeSet); }catch{}
     render();
   });
