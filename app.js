@@ -488,6 +488,9 @@ async function viewProject(){
   const tabs = isStaff()
     ? [['quadro','Stato lavori'],['gemello','Gemello 3D'],['analisi','Analisi'],['units',`Unità · ${u.length}`],['sub',`Subappalti · ${sub.length}`],['tec',`Tecnici · ${tec.length}`],['acq',`Acquisti · ${acq.length}`],['deadlines',`Scadenze · ${dlsAperte.length}`],['clients',`Clienti · ${c.length}`],['deals',`Trattative · ${dl.length}`],['events',`Agenda · ${ev.length}`],['tasks',`Attività · ${tk.length}`],['documents',`Documenti · ${docs.length}`]]
     : [['gemello','Gemello 3D'],['units',`Unità · ${u.length}`],['clients',`Clienti · ${c.length}`],['deals',`Trattative · ${dl.length}`],['documents',`Documenti · ${docs.length}`]];
+  // Modello BIM (solo staff): pagine statiche in bim/ ricostruite dai DWG, con colori di progetto e stato lavori per piano
+  const bimFile = !isStaff() ? '' : /veridia|mozart|schubert/i.test(p.nome || '') ? 'veridia' : /water|capotesta|gwp/i.test(p.nome || '') ? 'capotesta' : '';
+  if (bimFile) tabs.splice(2, 0, ['bim','Modello BIM']);
   const incEmpty = t => `<div class="empty">Nessun ${t} registrato per questo cantiere.<br>Premi "Aggiungi" o chiedi a Galleria AI.</div>`;
   const gmailQ = q => 'https://mail.google.com/mail/#search/' + encodeURIComponent(q);
   const driveQ = q => 'https://drive.google.com/drive/search?q=' + encodeURIComponent(q);
@@ -636,9 +639,15 @@ async function viewProject(){
       }), 'Scadenzario - urgenza') : ''}
     </div>
     <p class="item-detail" style="margin-top:14px">I numeri vengono dai dati registrati nel gestionale: listino unità, incarichi, scadenzario. Aggiornati a ora.</p>`;
+  const bim = bimFile ? `
+    <div class="bim-wrap">
+      <iframe class="bim-frame" src="bim/${bimFile}.html" title="Modello BIM di ${esc(p.nome)}"></iframe>
+      <p class="item-detail" style="margin-top:10px">Modello ricostruito dai DWG di progetto, con i colori dei render e lo stato dei lavori piano per piano da SAL e rilievi. Tocca un elemento per aprire la sua scheda. <a href="bim/${bimFile}.html" target="_blank" rel="noopener">Apri a tutto schermo</a></p>
+    </div>` : '';
   const bodies = {
     quadro,
     gemello,
+    bim,
     analisi,
     units: u.length ? `<div class="list">${u.sort((a,b)=>a.nome.localeCompare(b.nome,undefined,{numeric:true})).map(x=>rowItem('units',x)).join('')}</div>` : `<div class="empty">Nessuna unità registrata.</div>`,
     sub: sub.length ? `<div class="list">${sub.map(incItem).join('')}</div>` : incEmpty('subappalto'),
